@@ -241,14 +241,41 @@ def test_wrapper_warns_and_matches(name):
     assert str(inspect.signature(wrapper)) == recorded[qualified]
 
 
-def test_wrapper_maps_the_old_argument_order_of_apex_to_base():
-    lv = reference("lv_ellipsoid", MPI.COMM_WORLD)
-    base = [lv.markers["BASE"][0]]
+def test_wrapper_maps_the_old_argument_order_of_apex_to_base(monkeypatch):
+    """Old order: (mesh, base_marker, ffun, petsc_options, apex_marker); new order: (mesh, ffun,
+    base_markers, apex_markers, petsc_options). Sentinels pin where each argument ends up."""
+    calls = []
+
+    def spy(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "result"
+
+    monkeypatch.setattr(fiber_laplace, "apex_to_base", spy)
+    mesh, ffun, base, options, apex = "mesh", "ffun", [1], {"ksp_type": "preonly"}, [2]
     with pytest.warns(DeprecationWarning):
-        a = ldrb.ldrb.apex_to_base(lv.mesh, base, lv.ffun, None, None)
+        assert ldrb.ldrb.apex_to_base(mesh, base, ffun, options, apex) == "result"
     with pytest.warns(DeprecationWarning):
-        b = ldrb.ldrb.apex_to_base(lv.mesh, base, lv.ffun, petsc_options=None, apex_marker=None)
-    same_functions({"u": a}, {"u": b})
+        ldrb.ldrb.apex_to_base(mesh, base, ffun, petsc_options=options, apex_marker=apex)
+    for args, kwargs in calls:
+        bound = inspect.signature(_new).bind(*args, **kwargs)
+        bound.apply_defaults()
+        assert dict(bound.arguments) == {
+            "mesh": mesh,
+            "ffun": ffun,
+            "base_markers": base,
+            "apex_markers": apex,
+            "petsc_options": options,
+        }
+
+
+def _new(mesh, ffun, base_markers, apex_markers=None, petsc_options=None):
+    """The signature of cardiac_coordinates.fiber_laplace.apex_to_base."""
+
+
+def test_apex_to_base_signature_of_the_package_is_the_assumed_one():
+    assert list(inspect.signature(fiber_laplace.apex_to_base).parameters) == list(
+        inspect.signature(_new).parameters
+    )
 
 
 def test_no_deprecation_warning_internally():
