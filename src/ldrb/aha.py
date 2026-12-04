@@ -1,6 +1,7 @@
 import dolfinx
 
 from . import utils
+from .ldrb import process_markers, transform_markers
 
 
 def gernerate_aha_biv(
@@ -19,9 +20,13 @@ def gernerate_aha_biv(
     mesh : dolfinx.mesh.Mesh
         The mesh to generate the AHA function on.
     ffun : dolfinx.mesh.MeshTags | None, optional
-        Facet function, by default None
+        Facet function. Required: ``None`` raises ``ValueError`` (as the earlier function failed
+        without it).
     markers : dict[str, list[int]]  |  dict[str, tuple[int, ...]]  |  dict[str, int]  |  None
-        Markers for the mesh, by default None
+        Markers for the mesh, in any form :func:`ldrb.dolfinx_ldrb` accepts (fenicsx-ldrb's
+        names, or the names of cardiac-geometriesx/gmsh, converted with
+        :func:`ldrb.ldrb.transform_markers`). By default None, which means fenicsx-ldrb's
+        default markers (:func:`ldrb.utils.default_markers`).
     base_max : float, optional
         Maximum value for the base region, by default 0.75
     mid_base : float, optional
@@ -47,13 +52,13 @@ def gernerate_aha_biv(
     utils.deprecated("ldrb.aha.gernerate_aha_biv", "cardiac_coordinates.aha.ldrb_aha")
     from cardiac_coordinates.aha import ldrb_aha
 
-    if ffun is None or markers is None:
-        raise ValueError("ffun and markers are required")
+    if ffun is None:
+        raise ValueError("ffun must be provided to compute the AHA regions.")
 
     return ldrb_aha(
         mesh,
         ffun,
-        markers,
+        transform_markers(process_markers(markers)),
         base_max=base_max,
         mid_base=mid_base,
         apex_mid=apex_mid,

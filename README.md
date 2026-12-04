@@ -123,6 +123,8 @@ The Laplace problems of both methods are solved by [cardiac-coordinates](https:/
 | `ldrb.doste.scalar_laplacians` | `cardiac_coordinates.fiber_laplace.doste_laplacians` |
 | `ldrb.doste.find_apex` | `cardiac_coordinates.fiber_laplace.find_apex` |
 | `ldrb.utils.laplace_space`, `ldrb.utils.closest_dofs` | the functions of the same names in `cardiac_coordinates.fiber_laplace` |
+| `ldrb.ldrb.solve_with_exact_bcs`, `ldrb.ldrb.find_cases_and_boundaries` | `cardiac_coordinates.fiber_laplace.bayer_laplacians` (which solves with exact Dirichlet values and finds the cases itself) |
+| `ldrb.aha.gernerate_aha_biv(mesh, ffun, markers, ...)` | `cardiac_coordinates.aha.ldrb_aha(mesh, ffun, ldrb.ldrb.transform_markers(markers), ...)` |
 
 To solve the Laplace problems only once when you also need the Cobiveco coordinates, compute them with the fiber methods you need and pass the result with `coordinates=` (the solutions are those of the package's markers, and `petsc_options` of cardiac-coordinates are used):
 ```python

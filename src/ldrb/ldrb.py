@@ -67,6 +67,24 @@ def default_petsc_options() -> dict[str, Any]:
     }
 
 
+def solve_with_exact_bcs(problem: LinearProblem, bcs: list) -> dolfinx.fem.Function:
+    """Solve, then set the Dirichlet values exactly: an iterative solver meets them only to its
+    tolerance, and the fiber methods compare boundary values exactly (e.g. Doste's phi == 0).
+
+    Deprecated: the Laplace problems of the fiber methods are solved in
+    :mod:`cardiac_coordinates.fiber_laplace` (with the Dirichlet values set exactly); use
+    :func:`cardiac_coordinates.fiber_laplace.bayer_laplacians`.
+    """
+    utils.deprecated(
+        "ldrb.ldrb.solve_with_exact_bcs", "cardiac_coordinates.fiber_laplace.bayer_laplacians"
+    )
+    uh = problem.solve()
+    assert isinstance(uh, dolfinx.fem.Function)
+    for bc in bcs:
+        bc.set(uh.x.array)
+    return uh
+
+
 def standard_dofs(n: int) -> np.ndarray:
     """
     Get the standard list of dofs for a given length
@@ -643,6 +661,36 @@ def process_markers(
             markers_to_lists[name] = [int(value) for value in values]
 
     return markers_to_lists
+
+
+def find_cases_and_boundaries(
+    markers: dict[str, list[int]],
+) -> tuple[list[str], list[str]]:
+    """The Laplace cases (``rv``, ``lv``, ``epi``) and the known boundaries among ``markers``.
+
+    Deprecated: :func:`cardiac_coordinates.fiber_laplace.bayer_laplacians` decides the cases
+    and checks the markers itself.
+    """
+    utils.deprecated(
+        "ldrb.ldrb.find_cases_and_boundaries",
+        "cardiac_coordinates.fiber_laplace.bayer_laplacians",
+    )
+    potential_cases = {"rv", "lv", "epi"}
+    potential_boundaries = potential_cases | {"base", "mv", "av", "apex"}
+
+    cases = []
+    boundaries = []
+
+    for marker in markers:
+        msg = f"Unknown marker {marker}. Expected one of {potential_boundaries}"
+        if marker not in potential_boundaries:
+            logging.warning(msg)
+        if marker in potential_boundaries:
+            boundaries.append(marker)
+        if marker in potential_cases:
+            cases.append(marker)
+
+    return cases, boundaries
 
 
 # def check_boundaries_are_marked(

@@ -99,3 +99,53 @@ def test_gernerate_aha_biv_warns_and_matches_release(case):
 def test_gernerate_aha_biv_signature():
     recorded = load("ukb_biv_clipped_10", comm).signatures["ldrb.aha.gernerate_aha_biv"]
     assert str(inspect.signature(ldrb.aha.gernerate_aha_biv)) == recorded
+
+
+def _numpy_markers(markers):
+    """The markers with every integer a numpy integer."""
+    return {k: tuple(np.int32(v) for v in values) for k, values in markers.items()}
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("form", ["cardiac-geometriesx names", "numpy integers", "ldrb scalars"])
+def test_gernerate_aha_biv_accepts_the_markers_of_the_release(form):
+    """Like 0.5.0, the wrapper converts the markers with `transform_markers(process_markers(..))`:
+    cardiac-geometriesx names (``LV_ENDO``: (tag, dim), ...), numpy integers, and single
+    integers all give the released result; also on 2 ranks."""
+    r = load("ukb_biv_clipped_10", comm)
+    if form == "cardiac-geometriesx names":
+        markers = r.markers
+        assert "LV_ENDO" in markers
+    elif form == "numpy integers":
+        markers = _numpy_markers(r.markers)
+    else:
+        markers = {k: np.int64(v[0]) for k, v in r.params["ldrb_markers"].items()}
+    kwargs = r.params["ldrb_aha_defaults_kwargs"]
+    with pytest.warns(DeprecationWarning):
+        f = ldrb.aha.gernerate_aha_biv(r.mesh, r.ffun, markers, **kwargs)
+    n = r.mesh.topology.index_map(r.mesh.topology.dim).size_local
+    assert np.array_equal(f.x.array[:n], r.cell_values("ldrb_aha_defaults"))
+
+
+@pytest.mark.mpi
+def test_gernerate_aha_biv_default_markers():
+    """``markers=None`` means fenicsx-ldrb's default markers (base 10, rv 20, lv 30, epi 40), as
+    in 0.5.0: the reference mesh with its facets retagged so gives the released result."""
+    import dolfinx
+
+    r = load("ukb_biv_clipped_10", comm)
+    ours = ldrb.utils.default_markers()
+    retag = {r.params["ldrb_markers"][name][0]: ours[name][0] for name in ours}
+    values = np.array([retag.get(int(v), 0) for v in r.ffun.values], dtype=np.int32)
+    ffun = dolfinx.mesh.meshtags(r.mesh, r.ffun.dim, r.ffun.indices, values)
+    kwargs = r.params["ldrb_aha_defaults_kwargs"]
+    with pytest.warns(DeprecationWarning):
+        f = ldrb.aha.gernerate_aha_biv(r.mesh, ffun, None, **kwargs)
+    n = r.mesh.topology.index_map(r.mesh.topology.dim).size_local
+    assert np.array_equal(f.x.array[:n], r.cell_values("ldrb_aha_defaults"))
+
+
+def test_gernerate_aha_biv_requires_ffun():
+    r = load("ukb_biv_clipped_10", comm)
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="ffun must be provided"):
+        ldrb.aha.gernerate_aha_biv(r.mesh, None, r.markers)

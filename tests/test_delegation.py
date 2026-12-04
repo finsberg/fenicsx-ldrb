@@ -278,6 +278,65 @@ def test_apex_to_base_signature_of_the_package_is_the_assumed_one():
     )
 
 
+# The signatures of the two helpers that fenicsx-ldrb 0.5.0 exported and the package replaces.
+RELEASE_SIGNATURES = {
+    "solve_with_exact_bcs": "(problem: 'LinearProblem', bcs: 'list') -> 'dolfinx.fem.Function'",
+    "find_cases_and_boundaries": (
+        "(markers: 'dict[str, list[int]]') -> 'tuple[list[str], list[str]]'"
+    ),
+}
+
+
+@pytest.mark.mpi
+def test_solve_with_exact_bcs_warns_and_matches_release():
+    """Deprecated; solves, then sets the Dirichlet values exactly, as 0.5.0 did."""
+    import dolfinx
+    import ufl
+    from dolfinx.fem.petsc import LinearProblem
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3)
+    V = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+    mesh.topology.create_connectivity(2, 3)
+    facets = dolfinx.mesh.locate_entities_boundary(mesh, 2, lambda x: np.isclose(x[0], 0.0))
+    dofs = dolfinx.fem.locate_dofs_topological(V, 2, facets)
+    bcs = [dolfinx.fem.dirichletbc(1.0, dofs, V)]
+    u, v = ufl.TrialFunction(V), ufl.TestFunction(V)
+    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
+    L = dolfinx.fem.Constant(mesh, 0.0) * v * ufl.dx
+    # A loose iterative solve, so that the exact Dirichlet values make a difference
+    options = {"ksp_type": "cg", "pc_type": "jacobi", "ksp_rtol": 1e-2}
+    problem = LinearProblem(a, L, bcs=bcs, petsc_options=options, petsc_options_prefix="t_exact_")
+
+    message = deprecation(
+        "ldrb.ldrb.solve_with_exact_bcs", "cardiac_coordinates.fiber_laplace.bayer_laplacians"
+    )
+    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+        uh = ldrb.ldrb.solve_with_exact_bcs(problem, bcs)
+    assert isinstance(uh, dolfinx.fem.Function)
+    assert np.all(uh.x.array[dofs] == 1.0)
+    assert (
+        str(inspect.signature(ldrb.ldrb.solve_with_exact_bcs))
+        == RELEASE_SIGNATURES["solve_with_exact_bcs"]
+    )
+
+
+def test_find_cases_and_boundaries_warns_and_matches_release():
+    """Deprecated; returns what 0.5.0 returned (in the order of the markers)."""
+    message = deprecation(
+        "ldrb.ldrb.find_cases_and_boundaries",
+        "cardiac_coordinates.fiber_laplace.bayer_laplacians",
+    )
+    markers = {"base": [1], "lv": [2], "rv": [3], "epi": [4], "apex": [5], "other": [6]}
+    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+        cases, boundaries = ldrb.ldrb.find_cases_and_boundaries(markers)
+    assert cases == ["lv", "rv", "epi"]
+    assert boundaries == ["base", "lv", "rv", "epi", "apex"]
+    assert (
+        str(inspect.signature(ldrb.ldrb.find_cases_and_boundaries))
+        == RELEASE_SIGNATURES["find_cases_and_boundaries"]
+    )
+
+
 def test_no_deprecation_warning_internally():
     comm = MPI.COMM_WORLD
     lv = reference("lv_ellipsoid", comm)
