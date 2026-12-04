@@ -403,6 +403,25 @@ def test_ignored_arguments_with_coordinates_are_warned_about(ukb_coordinates, ca
             petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
             coordinates=coordinates,
         )
+    counts = MPI.COMM_WORLD.allgather(caplog.text.count("ignored"))
+    assert counts[0] == 1 and sum(counts) == 1  # once, on rank 0
     if MPI.COMM_WORLD.rank == 0:
-        text = caplog.text
-        assert "apex_lv" in text and "petsc_options" in text and "ignored" in text
+        assert "apex_lv" in caplog.text and "petsc_options" in caplog.text
+
+
+def test_ignored_arguments_of_ldrb_with_coordinates_are_warned_about(ukb_coordinates, caplog):
+    ref, coordinates = ukb_coordinates
+    markers = {**ref.params["ldrb_markers"], "apex": [1]}
+    with caplog.at_level("WARNING", logger="ldrb"):
+        ldrb.dolfinx_ldrb(
+            ref.mesh,
+            "P_1",
+            ref.ffun,
+            markers,
+            petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
+            coordinates=coordinates,
+        )
+    counts = MPI.COMM_WORLD.allgather(caplog.text.count("ignored"))
+    assert counts[0] == 2 and sum(counts) == 2  # petsc_options and apex, on rank 0 only
+    if MPI.COMM_WORLD.rank == 0:
+        assert "petsc_options is ignored" in caplog.text and "apex marker is ignored" in caplog.text

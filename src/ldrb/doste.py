@@ -314,14 +314,15 @@ def dolfinx_doste(
             )
             if v is not None
         ]
-        if ignored:
+        if ignored and mesh.comm.rank == 0:
             logger.warning(
                 f"{', '.join(ignored)} ignored: the Laplace solutions are taken from coordinates"
             )
         keys = ["phi", "psi_lv_basal", "psi_lv_ot", "w_lv"]
         if has_rv:
             keys += ["lv_rv", "psi_rv_basal", "psi_rv_ot", "w_rv"]
-        logger.info(f"Apices of the coordinates: {coordinates.options.get('doste_apex')}")
+        if mesh.comm.rank == 0:
+            logger.info(f"Apices of the coordinates: {coordinates.options.get('doste_apex')}")
         with dolfinx.common.Timer(TIMER_LAPLACE):
             solutions = laplace_from_coordinates(coordinates, mesh, "doste", keys)
     else:

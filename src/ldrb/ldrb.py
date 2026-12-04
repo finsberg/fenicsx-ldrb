@@ -415,12 +415,15 @@ def dolfinx_ldrb(
 
     with dolfinx.common.Timer(TIMER_LAPLACE):
         if coordinates is not None:
-            if petsc_options is not None:
-                logger.warning(
-                    "petsc_options is ignored: the Laplace solutions are taken from coordinates"
-                )
-            if "apex" in processed_markers:
-                logger.warning("The apex marker is ignored: the coordinates have their own apex")
+            if mesh.comm.rank == 0:
+                if petsc_options is not None:
+                    logger.warning(
+                        "petsc_options is ignored: the Laplace solutions are taken from coordinates"
+                    )
+                if "apex" in processed_markers:
+                    logger.warning(
+                        "The apex marker is ignored: the coordinates have their own apex"
+                    )
             scalar_solutions = laplace_from_coordinates(
                 coordinates,
                 mesh,
