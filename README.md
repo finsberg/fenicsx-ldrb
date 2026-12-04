@@ -113,6 +113,17 @@ The figure below compares the two methods on the UK Biobank mesh, with 60/-60 de
 
 The apex of each ventricle is the point on its endocardium farthest from the inflow valve, unless you pass its coordinates with `apex_lv` and `apex_rv`. The septal interpolation of the paper is not implemented. See the [demo](https://finsberg.github.io/fenicsx-ldrb/demo_doste.html) for a full comparison of the two methods. Note that the command line interface currently only supports `ldrb.dolfinx_ldrb`.
 
+### Laplace solutions come from cardiac-coordinates
+The Laplace problems of both methods are solved by [cardiac-coordinates](https://github.com/finsberg/cardiac-coordinates) (`cardiac_coordinates.fiber_laplace`), which fenicsx-ldrb now depends on; fenicsx-ldrb builds the fibers from the solutions. The fibers equal those of fenicsx-ldrb 0.5.0, except at dofs where the choice of the apex point is a tie that the old code broke by the MPI partition and the new code breaks the same way on any number of ranks. The functions that solved the problems are deprecated and raise a `DeprecationWarning`; they will be removed in the next major release:
+
+| Deprecated | Use |
+|---|---|
+| `ldrb.ldrb.scalar_laplacians(mesh, markers, ffun)` (also `ldrb.scalar_laplacians`) | `cardiac_coordinates.fiber_laplace.bayer_laplacians(mesh, ffun, markers)` |
+| `ldrb.ldrb.apex_to_base(mesh, base_marker, ffun, ...)` | `cardiac_coordinates.fiber_laplace.apex_to_base(mesh, ffun, base_markers, ...)` |
+| `ldrb.doste.scalar_laplacians` | `cardiac_coordinates.fiber_laplace.doste_laplacians` |
+| `ldrb.doste.find_apex` | `cardiac_coordinates.fiber_laplace.find_apex` |
+| `ldrb.utils.laplace_space`, `ldrb.utils.closest_dofs` | the functions of the same names in `cardiac_coordinates.fiber_laplace` |
+
 ## Installation
 ## pip
 Note that you can install the package with `pip`, but then you need to install FEniCSx separatly, see [download](https://fenicsproject.org/download/)

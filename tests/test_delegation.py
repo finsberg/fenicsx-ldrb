@@ -1,0 +1,293 @@
+"""The Laplace solves are done by cardiac-coordinates: the fibers equal those of the released
+fenicsx-ldrb 0.5.0 (``tests/data/fibers``, made by ``tests/data/make_fiber_references.py``), the
+old solve functions are deprecation wrappers, and the results do not depend on the number of
+ranks (run the ``mpi`` tests with ``mpirun -n 2 python -m pytest -m mpi tests/test_delegation.py``).
+"""
+
+import inspect
+import re
+import warnings
+from pathlib import Path
+
+from mpi4py import MPI
+
+import numpy as np
+import pytest
+from cardiac_coordinates import fiber_laplace
+from integration_reference import load
+
+import ldrb
+
+FIBERS = Path(__file__).parent / "data" / "fibers"
+TOL = 1e-8
+
+# dofs (by original vertex index, or (original cell index, point) for Quadrature) where the fibers
+# of the package differ from the release's, and why: ties that the package breaks differently from
+# fenicsx-ldrb (see the module docstring of cardiac_coordinates.fiber_laplace). Keys are
+# "<geometry>-<form>-<space>-<vector>"; none were found.
+TIES: dict[str, dict[tuple, str]] = {}
+
+
+def old_name(name: str) -> str:
+    return f"ldrb.{name}"
+
+
+def deprecation(old: str, new: str) -> str:
+    return f"{old} is deprecated and will be removed in the next major release; use {new}"
+
+
+# --- cases ---------------------------------------------------------------------------------------
+
+
+def lv_markers(ref, form):
+    m = {k: v[0] for k, v in ref.markers.items()}
+    ints = {"base": m["BASE"], "epi": m["EPI"], "lv": m["ENDO"]}
+    return {
+        "int": ints,
+        "list": {k: [v] for k, v in ints.items()},
+        "tuple": dict(ref.markers),  # (value, dimension), as cardiac-geometriesx gives them
+    }[form]
+
+
+CASES = [
+    ("lv_ellipsoid", "int", ("P_1", "Quadrature_4")),
+    ("lv_ellipsoid", "list", ("P_1", "Quadrature_4")),
+    ("lv_ellipsoid", "tuple", ("P_1", "Quadrature_4")),
+    ("biv_ellipsoid", "tuple", ("P_1", "Quadrature_4")),
+    ("ukb_biv_10", "list", ("P_1",)),
+    ("ukb_biv_10", "tuple", ("P_1",)),
+]
+
+
+def bayer_markers(ref, name, form):
+    if name == "lv_ellipsoid":
+        return lv_markers(ref, form)
+    if form == "list":
+        return ref.params["ldrb_markers"]
+    return dict(ref.markers)
+
+
+def reference(name, comm):
+    return load(name, comm, FIBERS)
+
+
+def by_original(f, space):
+    """The vectors of the dofs of this rank by original vertex (P_1) or by (original cell, point)
+    (Quadrature_4); NaN where this rank has no dof."""
+    V = f.function_space
+    mesh = V.mesh
+    topology = mesh.topology
+    ncells = topology.index_map(topology.dim).size_local
+    values = f.x.array.reshape(-1, 3)
+    if space == "P_1":
+        out = np.full((topology.index_map(0).size_global, 3), np.nan)
+        gdm, inp = mesh.geometry.dofmaps[0], mesh.geometry.input_global_indices
+        for c in range(ncells):
+            out[inp[gdm[c]]] = values[V.dofmap.cell_dofs(c)]
+        return out
+    nq = len(V.dofmap.cell_dofs(0))
+    out = np.full((ncells_total(mesh), nq, 3), np.nan)
+    for c in range(ncells):
+        out[topology.original_cell_index[c]] = values[V.dofmap.cell_dofs(c)]
+    return out
+
+
+def ncells_total(mesh):
+    return mesh.comm.allreduce(mesh.topology.index_map(mesh.topology.dim).size_local)
+
+
+def differing(a, b):
+    """The indices where the unit vectors ``a`` (NaN where undefined) and ``b`` are not parallel."""
+    dots = np.abs(np.sum(a * b, axis=-1))
+    return np.argwhere(np.isfinite(dots) & (dots <= 1 - TOL))
+
+
+def fibers(ref, markers, space, doste=False):
+    if doste:
+        return ldrb.dolfinx_doste(ref.mesh, ref.ffun, markers, fiber_space=space)
+    return ldrb.dolfinx_ldrb(ref.mesh, space, ref.ffun, markers)
+
+
+# --- fibers equal the release's ----------------------------------------------------------------
+
+
+def check_equal_up_to_ties(ref, system, space, prefix, comm, label):
+    failures = []
+    for vector in ("f0", "s0", "n0"):
+        key = f"{label}-{space}-{vector}"
+        mine = by_original(getattr(system, vector), space)
+        expected = ref.expected[f"{prefix}{space}_{vector}"]
+        ties = TIES.get(key, {})
+        bad = {tuple(int(i) for i in idx) for idx in differing(mine, expected)}
+        unexplained = sorted(bad - set(ties))
+        if unexplained:
+            failures.append((key, unexplained[:10], len(unexplained)))
+    failures = [f for rank in comm.allgather(failures) for f in rank]
+    assert not failures, failures
+
+
+@pytest.mark.parametrize("name, form, spaces", CASES, ids=[f"{n}-{f}" for n, f, _ in CASES])
+def test_fibers_match_release(name, form, spaces):
+    comm = MPI.COMM_WORLD
+    ref = reference(name, comm)
+    markers = bayer_markers(ref, name, form)
+    prefix = "bayer_" if name == "ukb_biv_10" else ""
+    for space in spaces:
+        system = fibers(ref, markers, space)
+        check_equal_up_to_ties(ref, system, space, prefix, comm, f"{name}-{form}")
+
+
+@pytest.mark.parametrize("form", ["int", "list"])
+def test_doste_fibers_match_release(form):
+    comm = MPI.COMM_WORLD
+    ref = reference("ukb_biv_10", comm)
+    markers = ref.params["doste_markers"]
+    if form == "int":
+        markers = {k: v[0] for k, v in markers.items()}
+    system = fibers(ref, markers, "P_1", doste=True)
+    check_equal_up_to_ties(ref, system, "P_1", "doste_", comm, f"ukb_biv_10-doste-{form}")
+
+
+# --- the deprecation wrappers ------------------------------------------------------------------
+
+
+def same_functions(a, b):
+    assert set(a) == set(b)
+    for key in a:
+        assert a[key].function_space.element == b[key].function_space.element
+        n = a[key].function_space.dofmap.index_map.size_local
+        assert np.allclose(a[key].x.array[:n], b[key].x.array[:n], rtol=0, atol=1e-12), key
+
+
+def wrapper_cases():
+    """name -> (wrapper, package function, call of the wrapper, call of the package function)"""
+    lv = reference("lv_ellipsoid", MPI.COMM_WORLD)
+    ukb = reference("ukb_biv_10", MPI.COMM_WORLD)
+    m = {k: [v[0]] for k, v in lv.markers.items()}
+    bayer = {"lv": m["ENDO"], "epi": m["EPI"], "base": m["BASE"]}
+    doste = ukb.params["doste_markers"]
+    apex_lv = fiber_laplace.find_apex(ukb.mesh, ukb.ffun, doste["lv"], doste["mv"])
+    apex_rv = fiber_laplace.find_apex(ukb.mesh, ukb.ffun, doste["rv"], doste["tv"])
+    return {
+        "ldrb.scalar_laplacians": (
+            ldrb.ldrb.scalar_laplacians,
+            fiber_laplace.bayer_laplacians,
+            lambda f: f(lv.mesh, bayer, lv.ffun),
+            lambda f: f(lv.mesh, lv.ffun, bayer),
+            same_functions,
+            "cardiac_coordinates.fiber_laplace.bayer_laplacians",
+        ),
+        "ldrb.apex_to_base": (
+            ldrb.ldrb.apex_to_base,
+            fiber_laplace.apex_to_base,
+            lambda f: f(lv.mesh, bayer["base"], lv.ffun),
+            lambda f: f(lv.mesh, lv.ffun, bayer["base"]),
+            lambda a, b: same_functions({"u": a}, {"u": b}),
+            "cardiac_coordinates.fiber_laplace.apex_to_base",
+        ),
+        "doste.scalar_laplacians": (
+            ldrb.doste.scalar_laplacians,
+            fiber_laplace.doste_laplacians,
+            lambda f: f(ukb.mesh, ukb.ffun, doste, apex_lv, apex_rv),
+            lambda f: f(ukb.mesh, ukb.ffun, doste, apex_lv, apex_rv),
+            same_functions,
+            "cardiac_coordinates.fiber_laplace.doste_laplacians",
+        ),
+        "doste.find_apex": (
+            ldrb.doste.find_apex,
+            fiber_laplace.find_apex,
+            lambda f: f(ukb.mesh, ukb.ffun, doste["lv"], doste["mv"]),
+            lambda f: f(ukb.mesh, ukb.ffun, doste["lv"], doste["mv"]),
+            lambda a, b: np.testing.assert_array_equal(a, b),
+            "cardiac_coordinates.fiber_laplace.find_apex",
+        ),
+        "utils.laplace_space": (
+            ldrb.utils.laplace_space,
+            fiber_laplace.laplace_space,
+            lambda f: f(lv.mesh),
+            lambda f: f(lv.mesh),
+            lambda a, b: np.testing.assert_equal(a.ufl_element(), b.ufl_element()),
+            "cardiac_coordinates.fiber_laplace.laplace_space",
+        ),
+        "utils.closest_dofs": (
+            ldrb.utils.closest_dofs,
+            fiber_laplace.closest_dofs,
+            lambda f: f(fiber_laplace.laplace_space(lv.mesh), np.array([1.0, 2.0, 3.0])),
+            lambda f: f(fiber_laplace.laplace_space(lv.mesh), np.array([1.0, 2.0, 3.0])),
+            lambda a, b: np.testing.assert_array_equal(a, b),
+            "cardiac_coordinates.fiber_laplace.closest_dofs",
+        ),
+    }
+
+
+WRAPPERS = [
+    "ldrb.scalar_laplacians",
+    "ldrb.apex_to_base",
+    "doste.scalar_laplacians",
+    "doste.find_apex",
+    "utils.laplace_space",
+    "utils.closest_dofs",
+]
+
+
+@pytest.mark.parametrize("name", WRAPPERS)
+def test_wrapper_warns_and_matches(name):
+    wrapper, new, call_old, call_new, compare, new_name = wrapper_cases()[name]
+    qualified = old_name(name)
+    with pytest.warns(DeprecationWarning, match=re.escape(deprecation(qualified, new_name))):
+        result = call_old(wrapper)
+    compare(result, call_new(new))
+    recorded = reference("lv_ellipsoid", MPI.COMM_WORLD).signatures
+    assert str(inspect.signature(wrapper)) == recorded[qualified]
+
+
+def test_wrapper_maps_the_old_argument_order_of_apex_to_base():
+    lv = reference("lv_ellipsoid", MPI.COMM_WORLD)
+    base = [lv.markers["BASE"][0]]
+    with pytest.warns(DeprecationWarning):
+        a = ldrb.ldrb.apex_to_base(lv.mesh, base, lv.ffun, None, None)
+    with pytest.warns(DeprecationWarning):
+        b = ldrb.ldrb.apex_to_base(lv.mesh, base, lv.ffun, petsc_options=None, apex_marker=None)
+    same_functions({"u": a}, {"u": b})
+
+
+def test_no_deprecation_warning_internally():
+    comm = MPI.COMM_WORLD
+    lv = reference("lv_ellipsoid", comm)
+    ukb = reference("ukb_biv_10", comm)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        ldrb.dolfinx_ldrb(lv.mesh, "P_1", lv.ffun, lv_markers(lv, "list"))
+        ldrb.dolfinx_doste(ukb.mesh, ukb.ffun, ukb.params["doste_markers"])
+
+
+# --- ranks -------------------------------------------------------------------------------------
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("name, space", [("lv_ellipsoid", "Quadrature_4"), ("ukb_biv_10", "P_1")])
+def test_fibers_rank_independent(name, space):
+    """The fibers on every rank equal those of the serial run (the whole mesh on each rank)."""
+    comm = MPI.COMM_WORLD
+    runs = {"bayer": bayer_markers, "doste": None}
+    failures = []
+    for method, markers_of in runs.items():
+        if method == "doste" and name != "ukb_biv_10":
+            continue
+        results = []
+        for c in (MPI.COMM_SELF, comm):
+            ref = reference(name, c)
+            if method == "doste":
+                system = fibers(ref, ref.params["doste_markers"], space, doste=True)
+            else:
+                system = fibers(ref, markers_of(ref, name, "list"), space)
+            results.append((ref, system))
+        for vector in ("f0", "s0", "n0"):
+            serial = by_original(getattr(results[0][1], vector), space)
+            parallel = by_original(getattr(results[1][1], vector), space)
+            assert np.isfinite(serial).all()
+            bad = differing(parallel, serial)
+            if len(bad):
+                failures.append((method, vector, bad[:5].tolist(), len(bad)))
+    failures = [f for rank in comm.allgather(failures) for f in rank]
+    assert not failures, failures

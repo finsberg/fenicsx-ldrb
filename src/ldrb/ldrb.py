@@ -3,11 +3,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from mpi4py import MPI
-
 import dolfinx
 import numpy as np
 import ufl
+from cardiac_coordinates import fiber_laplace
 from dolfinx.fem.petsc import LinearProblem
 from packaging.version import Version
 
@@ -37,16 +36,6 @@ def default_petsc_options() -> dict[str, Any]:
         "ksp_rtol": 1e-10,
         "ksp_error_if_not_converged": True,
     }
-
-
-def solve_with_exact_bcs(problem: LinearProblem, bcs: list) -> dolfinx.fem.Function:
-    """Solve, then set the Dirichlet values exactly: an iterative solver meets them only to its
-    tolerance, and the fiber methods compare boundary values exactly (e.g. Doste's phi == 0)."""
-    uh = problem.solve()
-    assert isinstance(uh, dolfinx.fem.Function)
-    for bc in bcs:
-        bc.set(uh.x.array)
-    return uh
 
 
 def standard_dofs(n: int) -> np.ndarray:
@@ -387,11 +376,8 @@ def dolfinx_ldrb(
         raise ValueError("ffun must be provided to compute LDRB fibers.")
 
     with dolfinx.common.Timer(TIMER_LAPLACE):
-        scalar_solutions = scalar_laplacians(
-            mesh=mesh,
-            markers=processed_markers,
-            ffun=ffun,
-            petsc_options=petsc_options,
+        scalar_solutions = fiber_laplace.bayer_laplacians(
+            mesh, ffun, processed_markers, petsc_options=petsc_options
         )
 
     # Create gradients
@@ -454,60 +440,6 @@ def array_to_function(
     return f
 
 
-def _apex_point_dofs(
-    mesh: dolfinx.mesh.Mesh,
-    V: dolfinx.fem.FunctionSpace,
-    base_marker: list[int],
-    ffun: dolfinx.mesh.MeshTags,
-    petsc_options: dict[str, Any],
-) -> np.ndarray:
-    """The dofs at the apex point: the point farthest from the base."""
-    # Find apex by solving a laplacian with base solution = 0
-    # Create Base variational problem
-    u = ufl.TrialFunction(V)
-    v = ufl.TestFunction(V)
-    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
-    L = v * dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0)) * ufl.dx
-
-    base_facets = np.hstack([ffun.find(marker) for marker in base_marker])
-    mesh.topology.create_connectivity(2, 3)
-    base_dofs = dolfinx.fem.locate_dofs_topological(V, 2, base_facets)
-    one = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0))
-    base_bc = dolfinx.fem.dirichletbc(one, base_dofs, V)
-
-    bcs = [base_bc]
-
-    kwargs = {}
-    if _dolfinx_version >= Version("0.10"):
-        kwargs["petsc_options_prefix"] = "ldrb_apex_to_base_global"
-
-    problem = LinearProblem(  # type: ignore[call-overload]
-        a,
-        L,
-        bcs=bcs,
-        petsc_options=petsc_options,
-        **kwargs,  # type: ignore[arg-type]
-    )
-    uh = solve_with_exact_bcs(problem, bcs)
-    assert isinstance(uh, dolfinx.fem.Function)
-    # with dolfinx.io.XDMFFile(MPI.COMM_WORLD, "apex.xdmf", "w") as file:
-    #     file.write_mesh(mesh)
-    #     file.write_function(uh)
-
-    # Maybe we can use
-    # uh.x.scatter_forward()
-    # and uh.x.array.argmax() to find the apex_points ?
-
-    local_max_val = uh.x.array.max()
-    local_apex_coord = V.tabulate_dof_coordinates()[uh.x.array.argmax()]
-
-    global_max, *apex_coord = mesh.comm.allreduce((local_max_val, *local_apex_coord), op=MPI.MAX)
-    logger.info("  Apex coord: ({0:.2f}, {1:.2f}, {2:.2f})".format(*apex_coord))
-
-    # The apex may be any dof of the space, e.g. a node on an edge for higher order spaces
-    return utils.closest_dofs(V, apex_coord)
-
-
 def apex_to_base(
     mesh: dolfinx.mesh.Mesh,
     base_marker: list[int],
@@ -515,77 +447,10 @@ def apex_to_base(
     petsc_options: dict[str, Any] | None = None,
     apex_marker: list[int] | None = None,
 ) -> dolfinx.fem.Function:
-    """
-    Compute the apex to base solution: the Laplace equation with 0 at the
-    apex and 1 on the base.
-
-    By default the apex is a single point, found as the point farthest from
-    the base. If `apex_marker` is given, the facets with those markers are the
-    apex instead (Bayer et al. 2012 define the apex as a surface). Use this for
-    geometries without a natural apex point, such as a slab or a cylinder.
-
-    Arguments
-    ---------
-    mesh : dolfin.Mesh
-        The mesh
-    base_marker : int
-        The marker value for the basal facets
-    ffun : dolfin.MeshFunctionSizet (optional)
-        A facet function containing markers for the boundaries.
-        If not provided, the markers stored within the mesh will
-        be used.
-    petsc_options : dict (optional)
-        A dictionary with petsc options to pass to the linear solvers.
-        This can be used to set the linear solver and preconditioner.
-        If not provided, the default options will be used, which are
-        ksp_type = preonly and pc_type = lu.
-    apex_marker : list[int] (optional)
-        The marker values for the apical facets. If not provided, the apex
-        is the point farthest from the base.
-    """
-    if petsc_options is None:
-        petsc_options = default_petsc_options()
-    V = utils.laplace_space(mesh)
-    zero = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    if apex_marker is None:
-        apex_dofs = _apex_point_dofs(mesh, V, base_marker, ffun, petsc_options)
-    else:
-        apex_facets = np.hstack([ffun.find(marker) for marker in apex_marker])
-        mesh.topology.create_connectivity(2, 3)
-        apex_dofs = dolfinx.fem.locate_dofs_topological(V, 2, apex_facets)
-    apex_bc = dolfinx.fem.dirichletbc(zero, apex_dofs, V)
-
-    base_facets = np.hstack([ffun.find(marker) for marker in base_marker])
-    base_dofs = dolfinx.fem.locate_dofs_topological(V, 2, base_facets)
-    one = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0))
-    base_bc = dolfinx.fem.dirichletbc(one, base_dofs, V)
-
-    # Solve the poisson equation
-    bcs = [apex_bc, base_bc]
-    u = ufl.TrialFunction(V)
-    v = ufl.TestFunction(V)
-    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
-    L = v * zero * ufl.dx
-
-    kwargs = {}
-    if _dolfinx_version >= Version("0.10"):
-        kwargs["petsc_options_prefix"] = "ldrb_apex_to_base"
-
-    problem = LinearProblem(  # type: ignore[call-overload]
-        a,
-        L,
-        bcs=bcs,
-        petsc_options=petsc_options,
-        **kwargs,  # type: ignore[arg-type]
-    )
-    apex = solve_with_exact_bcs(problem, bcs)
-    assert isinstance(apex, dolfinx.fem.Function)
-
-    # with dolfinx.io.XDMFFile(mesh.comm, "apex_base.xdmf", "w") as file:
-    #     file.write_mesh(mesh)
-    #     file.write_function(apex)
-
-    return apex
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.apex_to_base`, which takes
+    ``(mesh, ffun, base_markers, apex_markers, petsc_options)``."""
+    utils.deprecated("ldrb.ldrb.apex_to_base", "cardiac_coordinates.fiber_laplace.apex_to_base")
+    return fiber_laplace.apex_to_base(mesh, ffun, base_marker, apex_marker, petsc_options)
 
 
 def _project_gradient(
@@ -695,146 +560,12 @@ def scalar_laplacians(
     ffun: dolfinx.mesh.MeshTags,
     petsc_options: dict[str, Any] | None = None,
 ) -> dict[str, dolfinx.fem.Function]:
-    """
-    Calculate the laplacians. The problems are solved with Lagrange
-    elements of the same degree as the geometry.
-
-    Arguments
-    ---------
-    mesh : dolfin.Mesh
-       A dolfin mesh
-    markers : dict (optional)
-        A dictionary with the markers for the
-        different boundaries defined in the facet function
-        or within the mesh itself.
-        The following markers must be provided:
-        'base', 'lv', 'epi, 'rv' (optional), 'apex' (optional).
-        If 'apex' is given, those facets are the apex in the apex to base
-        problem; otherwise the apex is the point farthest from the base.
-        If the markers are not provided the following default
-        vales will be used: base = 10, rv = 20, lv = 30, epi = 40.
-    ffun : dolfin.MeshFunctionSizet (optional)
-        A facet function containing markers for the boundaries.
-        If not provided, the markers stored within the mesh will
-        be used.
-    petsc_options : dict (optional)
-        A dictionary with petsc options to pass to the linear solvers.
-        This can be used to set the linear solver and preconditioner.
-        If not provided, the default options will be used, which are
-        ksp_type = preonly and pc_type = lu.
-    """
-    if petsc_options is None:
-        petsc_options = default_petsc_options()
-
-    if not isinstance(mesh, dolfinx.mesh.Mesh):
-        raise TypeError("Expected a dolfin.Mesh as the mesh argument.")
-
-    # Boundary markers, solutions and cases
-    cases, boundaries = find_cases_and_boundaries(markers)
-    markers_str = "\n".join(["{}: {}".format(k, v) for k, v in markers.items()])
-    logger.info(
-        ("Compute scalar laplacian solutions with the markers: \n{}").format(
-            markers_str,
-        ),
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.bayer_laplacians`, which takes
+    ``(mesh, ffun, markers, petsc_options)``."""
+    utils.deprecated(
+        "ldrb.ldrb.scalar_laplacians", "cardiac_coordinates.fiber_laplace.bayer_laplacians"
     )
-
-    # check_boundaries_are_marked(
-    #     mesh=mesh,
-    #     ffun=ffun,
-    #     markers=markers,
-    #     boundaries=boundaries,
-    # )
-
-    # Compte the apex to base solutions
-    num_vertices = mesh.topology.index_map(0).size_global
-    num_cells = mesh.topology.index_map(mesh.topology.dim).size_global
-
-    logger.info("  Num vertices: {0}".format(num_vertices))
-    logger.info("  Num cells: {0}".format(num_cells))
-
-    solutions: dict[str, dolfinx.fem.Function] = {}
-    apex = apex_to_base(
-        mesh, markers["base"], ffun, petsc_options=petsc_options, apex_marker=markers.get("apex")
-    )
-    V = apex.function_space
-    u = ufl.TrialFunction(V)
-    v = ufl.TestFunction(V)
-    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
-
-    zero = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    one = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0))
-    L = v * zero * ufl.dx
-    solutions = dict((what, dolfinx.fem.Function(V)) for what in cases)
-
-    solutions["apex"] = apex
-
-    for case in cases:
-        endo_markers = markers[case]
-        endo_facets = np.hstack([ffun.find(marker) for marker in endo_markers])
-        endo_dofs = dolfinx.fem.locate_dofs_topological(V, 2, endo_facets)
-        endo_bc = dolfinx.fem.dirichletbc(one, endo_dofs, V)
-
-        epi_markers = []
-        for what in cases:
-            if what != case:
-                epi_markers.extend(markers[what])
-        epi_facets = np.hstack([ffun.find(marker) for marker in epi_markers])
-        epi_dofs = dolfinx.fem.locate_dofs_topological(V, 2, epi_facets)
-        epi_bc = dolfinx.fem.dirichletbc(zero, epi_dofs, V)
-
-        bcs = [endo_bc, epi_bc]
-        kwargs = {}
-        if _dolfinx_version >= Version("0.10"):
-            kwargs["petsc_options_prefix"] = f"ldrb_scalar_laplacian_{case}"
-
-        problem = LinearProblem(  # type: ignore[call-overload]
-            a,
-            L,
-            bcs=bcs,
-            petsc_options=petsc_options,
-            **kwargs,  # type: ignore[arg-type]
-        )
-        uh = solve_with_exact_bcs(problem, bcs)
-        assert isinstance(uh, dolfinx.fem.Function)
-        solutions[case] = uh
-
-        # with dolfinx.io.XDMFFile(MPI.COMM_WORLD, f"{case}.xdmf", "w") as file:
-        #     file.write_mesh(mesh)
-        #     file.write_function(uh)
-
-    if "rv" in cases:
-        endo_markers = markers["lv"]
-        endo_facets = np.hstack([ffun.find(marker) for marker in endo_markers])
-        endo_dofs = dolfinx.fem.locate_dofs_topological(V, 2, endo_facets)
-        endo_bc = dolfinx.fem.dirichletbc(one, endo_dofs, V)
-
-        epi_markers = markers["rv"]
-        epi_facets = np.hstack([ffun.find(marker) for marker in epi_markers])
-        epi_dofs = dolfinx.fem.locate_dofs_topological(V, 2, epi_facets)
-        epi_bc = dolfinx.fem.dirichletbc(zero, epi_dofs, V)
-
-        bcs = [endo_bc, epi_bc]
-
-        kwargs = {}
-        if _dolfinx_version >= Version("0.10"):
-            kwargs["petsc_options_prefix"] = "ldrb_scalar_laplacian_rv"
-
-        problem = LinearProblem(  # type: ignore[call-overload]
-            a,
-            L,
-            bcs=bcs,
-            petsc_options=petsc_options,
-            **kwargs,  # type: ignore[arg-type]
-        )
-        uh = solve_with_exact_bcs(problem, bcs)
-        assert isinstance(uh, dolfinx.fem.Function)
-        solutions["lv_rv"] = uh
-
-        # with dolfinx.io.XDMFFile(MPI.COMM_WORLD, "lv_rv.xdmf", "w") as file:
-        #     file.write_mesh(mesh)
-        #     file.write_function(uh)
-
-    return solutions
+    return fiber_laplace.bayer_laplacians(mesh, ffun, markers, petsc_options)
 
 
 def process_markers(
@@ -857,27 +588,6 @@ def process_markers(
             markers_to_lists[name] = [int(value) for value in values]
 
     return markers_to_lists
-
-
-def find_cases_and_boundaries(
-    markers: dict[str, list[int]],
-) -> tuple[list[str], list[str]]:
-    potential_cases = {"rv", "lv", "epi"}
-    potential_boundaries = potential_cases | {"base", "mv", "av", "apex"}
-
-    cases = []
-    boundaries = []
-
-    for marker in markers:
-        msg = f"Unknown marker {marker}. Expected one of {potential_boundaries}"
-        if marker not in potential_boundaries:
-            logging.warning(msg)
-        if marker in potential_boundaries:
-            boundaries.append(marker)
-        if marker in potential_cases:
-            cases.append(marker)
-
-    return cases, boundaries
 
 
 # def check_boundaries_are_marked(

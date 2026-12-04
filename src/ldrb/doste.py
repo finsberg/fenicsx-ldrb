@@ -38,14 +38,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Sequence
 
-from mpi4py import MPI
-
 import dolfinx
 import numba
 import numpy as np
-import ufl
-from dolfinx.fem.petsc import LinearProblem
-from packaging.version import Version
+from cardiac_coordinates import fiber_laplace
 
 from . import io, utils
 from .calculus import axis, normalize
@@ -54,27 +50,12 @@ from .ldrb import (
     TIMER_GRADIENTS,
     TIMER_LAPLACE,
     array_to_function,
-    default_petsc_options,
     dofs_from_function_space,
     process_markers,
     project_gradients,
-    solve_with_exact_bcs,
 )
 
-_dolfinx_version = Version(dolfinx.__version__)
-
 logger = logging.getLogger(__name__)
-
-
-def _facets(ffun: dolfinx.mesh.MeshTags, markers: list[int]) -> np.ndarray:
-    return np.hstack([ffun.find(marker) for marker in markers]).astype(np.int32)
-
-
-def _facet_points(mesh: dolfinx.mesh.Mesh, facets: np.ndarray) -> np.ndarray:
-    """The coordinates of the geometry nodes of `facets` (with duplicates)."""
-    fdim = mesh.topology.dim - 1
-    nodes = dolfinx.mesh.entities_to_geometry(mesh, fdim, facets)
-    return mesh.geometry.x[nodes.reshape(-1)]
 
 
 def find_apex(
@@ -83,83 +64,9 @@ def find_apex(
     endo_markers: list[int],
     valve_markers: list[int],
 ) -> np.ndarray:
-    """Find the apex as the point on the endocardium farthest from the
-    centre of the valve.
-
-    Arguments
-    ---------
-    mesh : dolfinx.mesh.Mesh
-        The mesh
-    ffun : dolfinx.mesh.MeshTags
-        A facet function containing markers for the boundaries.
-    endo_markers : list[int]
-        The markers of the endocardium of the ventricle
-    valve_markers : list[int]
-        The markers of the inflow valve of the ventricle (mitral or tricuspid)
-
-    Returns
-    -------
-    np.ndarray
-        The coordinates of the apex
-    """
-    comm = mesh.comm
-    mesh.topology.create_connectivity(mesh.topology.dim - 1, mesh.topology.dim)
-
-    valve_points = _facet_points(mesh, _facets(ffun, valve_markers))
-    total = comm.allreduce(valve_points.sum(axis=0), op=MPI.SUM)
-    count = comm.allreduce(len(valve_points), op=MPI.SUM)
-    if count == 0:
-        raise ValueError(f"No facets marked with {valve_markers}")
-    valve_centre = total / count
-
-    endo_points = _facet_points(mesh, _facets(ffun, endo_markers))
-    if len(endo_points) > 0:
-        distance = np.linalg.norm(endo_points - valve_centre, axis=1)
-        local = (float(distance.max()), comm.rank)
-    else:
-        local = (-np.inf, comm.rank)
-    max_distance, owner = comm.allreduce(local, op=MPI.MAXLOC)
-    if max_distance == -np.inf:
-        raise ValueError(f"No facets marked with {endo_markers}")
-    apex = endo_points[distance.argmax()] if comm.rank == owner else None
-    return np.asarray(comm.bcast(apex, root=owner), dtype=np.float64)
-
-
-def _solve_laplace(
-    V: dolfinx.fem.FunctionSpace,
-    conditions: list[tuple[np.ndarray, float]],
-    petsc_options: dict[str, Any],
-    name: str,
-) -> dolfinx.fem.Function:
-    """Solve the Laplace equation with the Dirichlet conditions given as a list
-    of (dofs, value). The rest of the boundary has zero Neumann conditions."""
-    mesh = V.mesh
-    u = ufl.TrialFunction(V)
-    v = ufl.TestFunction(V)
-    a = ufl.dot(ufl.grad(u), ufl.grad(v)) * ufl.dx
-    zero = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    L = v * zero * ufl.dx
-
-    bcs = [
-        dolfinx.fem.dirichletbc(dolfinx.default_scalar_type(value), dofs, V)
-        for dofs, value in conditions
-    ]
-
-    kwargs = {}
-    if _dolfinx_version >= Version("0.10"):
-        kwargs["petsc_options_prefix"] = f"ldrb_doste_{name}"
-
-    problem = LinearProblem(  # type: ignore[call-overload]
-        a,
-        L,
-        bcs=bcs,
-        petsc_options=petsc_options,
-        **kwargs,  # type: ignore[arg-type]
-    )
-    uh = solve_with_exact_bcs(problem, bcs)
-    assert isinstance(uh, dolfinx.fem.Function)
-    uh.name = name
-    return uh
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.find_apex`."""
+    utils.deprecated("ldrb.doste.find_apex", "cardiac_coordinates.fiber_laplace.find_apex")
+    return fiber_laplace.find_apex(mesh, ffun, endo_markers, valve_markers)
 
 
 def scalar_laplacians(
@@ -170,64 +77,11 @@ def scalar_laplacians(
     apex_rv: Sequence[float] | np.ndarray | None = None,
     petsc_options: dict[str, Any] | None = None,
 ) -> dict[str, dolfinx.fem.Function]:
-    """Solve the Laplace problems of the method, with Lagrange elements of the
-    same degree as the geometry.
-
-    Returns the transmural solution ``phi`` (-2 on the LV endocardium, 1 on
-    the RV endocardium and 0 on the epicardium), and for each ventricle (``lv``
-    and, if there is an RV, ``rv``) the solutions ``psi_{ventricle}_basal``
-    and ``psi_{ventricle}_ot`` (0 at the apex and 1 at the inflow and outflow
-    valve respectively) and the interpolation function ``w_{ventricle}`` (1 at
-    the apex and the inflow valve, 0 at the outflow valve). For biventricular
-    geometries it also returns ``lv_rv`` (1 on the LV endocardium and 0 on
-    the RV endocardium), which decides the ventricle where ``phi`` is zero,
-    i.e. on the epicardium.
-    """
-    if petsc_options is None:
-        petsc_options = default_petsc_options()
-
-    V = utils.laplace_space(mesh)
-    fdim = mesh.topology.dim - 1
-    mesh.topology.create_connectivity(fdim, mesh.topology.dim)
-
-    def dofs(name: str) -> np.ndarray:
-        return dolfinx.fem.locate_dofs_topological(V, fdim, _facets(ffun, markers[name]))
-
-    transmural = [(dofs("lv"), -2.0), (dofs("epi"), 0.0)]
-    ventricles = {"lv": ("mv", "av", apex_lv)}
-    if "rv" in markers:
-        assert apex_rv is not None
-        transmural.append((dofs("rv"), 1.0))
-        ventricles["rv"] = ("tv", "pv", apex_rv)
-
-    solutions = {"phi": _solve_laplace(V, transmural, petsc_options, "phi")}
-    if "rv" in markers:
-        solutions["lv_rv"] = _solve_laplace(
-            V, [(dofs("lv"), 1.0), (dofs("rv"), 0.0)], petsc_options, "lv_rv"
-        )
-    for ventricle, (inflow, outflow, apex) in ventricles.items():
-        apex_dofs = utils.closest_dofs(V, apex)
-        inflow_dofs = dofs(inflow)
-        outflow_dofs = dofs(outflow)
-        solutions[f"psi_{ventricle}_basal"] = _solve_laplace(
-            V,
-            [(apex_dofs, 0.0), (inflow_dofs, 1.0)],
-            petsc_options,
-            f"psi_{ventricle}_basal",
-        )
-        solutions[f"psi_{ventricle}_ot"] = _solve_laplace(
-            V,
-            [(apex_dofs, 0.0), (outflow_dofs, 1.0)],
-            petsc_options,
-            f"psi_{ventricle}_ot",
-        )
-        solutions[f"w_{ventricle}"] = _solve_laplace(
-            V,
-            [(apex_dofs, 1.0), (inflow_dofs, 1.0), (outflow_dofs, 0.0)],
-            petsc_options,
-            f"w_{ventricle}",
-        )
-    return solutions
+    """Deprecated: use :func:`cardiac_coordinates.fiber_laplace.doste_laplacians`."""
+    utils.deprecated(
+        "ldrb.doste.scalar_laplacians", "cardiac_coordinates.fiber_laplace.doste_laplacians"
+    )
+    return fiber_laplace.doste_laplacians(mesh, ffun, markers, apex_lv, apex_rv, petsc_options)
 
 
 @numba.njit
@@ -414,27 +268,26 @@ def dolfinx_doste(
         raise ValueError(f"Missing markers {missing}, got {list(processed_markers)}")
 
     if apex_lv is None:
-        lv_apex = find_apex(mesh, ffun, processed_markers["lv"], processed_markers["mv"])
+        lv_apex = fiber_laplace.find_apex(
+            mesh, ffun, processed_markers["lv"], processed_markers["mv"]
+        )
     else:
         lv_apex = np.asarray(apex_lv, dtype=np.float64)
     logger.info(f"LV apex: {lv_apex}")
     rv_apex = None
     if has_rv:
         if apex_rv is None:
-            rv_apex = find_apex(mesh, ffun, processed_markers["rv"], processed_markers["tv"])
+            rv_apex = fiber_laplace.find_apex(
+                mesh, ffun, processed_markers["rv"], processed_markers["tv"]
+            )
         else:
             rv_apex = np.asarray(apex_rv, dtype=np.float64)
         logger.info(f"RV apex: {rv_apex}")
 
     logger.info("Calculating scalar fields")
     with dolfinx.common.Timer(TIMER_LAPLACE):
-        solutions = scalar_laplacians(
-            mesh=mesh,
-            ffun=ffun,
-            markers=processed_markers,
-            apex_lv=lv_apex,
-            apex_rv=rv_apex,
-            petsc_options=petsc_options,
+        solutions = fiber_laplace.doste_laplacians(
+            mesh, ffun, processed_markers, lv_apex, rv_apex, petsc_options=petsc_options
         )
 
     logger.info("Calculating gradients")
