@@ -36,7 +36,7 @@ implemented.
 from __future__ import annotations
 
 import logging
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 import dolfinx
 import numba
@@ -51,9 +51,13 @@ from .ldrb import (
     TIMER_LAPLACE,
     array_to_function,
     dofs_from_function_space,
+    laplace_from_coordinates,
     process_markers,
     project_gradients,
 )
+
+if TYPE_CHECKING:
+    from cardiac_coordinates import Coordinates
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +199,31 @@ def compute_fiber_sheet_system(
         n0[zdofs[i]] = normal[2]
 
 
+def _solve_laplace(mesh, ffun, processed_markers, has_rv, apex_lv, apex_rv, petsc_options):
+    if apex_lv is None:
+        lv_apex = fiber_laplace.find_apex(
+            mesh, ffun, processed_markers["lv"], processed_markers["mv"]
+        )
+    else:
+        lv_apex = np.asarray(apex_lv, dtype=np.float64)
+    logger.info(f"LV apex: {lv_apex}")
+    rv_apex = None
+    if has_rv:
+        if apex_rv is None:
+            rv_apex = fiber_laplace.find_apex(
+                mesh, ffun, processed_markers["rv"], processed_markers["tv"]
+            )
+        else:
+            rv_apex = np.asarray(apex_rv, dtype=np.float64)
+        logger.info(f"RV apex: {rv_apex}")
+
+    logger.info("Calculating scalar fields")
+    with dolfinx.common.Timer(TIMER_LAPLACE):
+        return fiber_laplace.doste_laplacians(
+            mesh, ffun, processed_markers, lv_apex, rv_apex, petsc_options=petsc_options
+        )
+
+
 def dolfinx_doste(
     mesh: dolfinx.mesh.Mesh,
     ffun: dolfinx.mesh.MeshTags,
@@ -215,6 +244,7 @@ def dolfinx_doste(
     beta_endo_ot: float = 0,
     beta_epi_ot: float = 0,
     petsc_options: dict[str, Any] | None = None,
+    coordinates: Coordinates | None = None,
 ) -> io.DosteOutput:
     r"""
     Create fiber, sheet and sheet-normal directions with the rule-based
@@ -257,6 +287,13 @@ def dolfinx_doste(
         If not provided, :func:`ldrb.ldrb.default_petsc_options` is used (conjugate gradients
         with algebraic multigrid). The stages are timed with the same dolfinx timers as
         :func:`ldrb.dolfinx_ldrb`.
+    coordinates : cardiac_coordinates.Coordinates (optional)
+        The result of ``cardiac_coordinates.compute(mesh, ffun, markers,
+        fiber_methods=("doste",))`` on this mesh. Its Laplace solutions, computed with the apices
+        of :func:`find_apex` (stored in ``coordinates.options["doste_apex"]``), are used instead of
+        solving the problems again. The solutions fix the apices, so ``apex_lv``, ``apex_rv`` and
+        ``petsc_options`` are ignored with a warning. Raises ``ValueError`` if the coordinates were
+        computed on another mesh or lack the keys ``doste/...``.
     """
     processed_markers = process_markers(markers)
     required = ["lv", "epi", "mv", "av"]
@@ -267,27 +304,29 @@ def dolfinx_doste(
     if missing:
         raise ValueError(f"Missing markers {missing}, got {list(processed_markers)}")
 
-    if apex_lv is None:
-        lv_apex = fiber_laplace.find_apex(
-            mesh, ffun, processed_markers["lv"], processed_markers["mv"]
-        )
-    else:
-        lv_apex = np.asarray(apex_lv, dtype=np.float64)
-    logger.info(f"LV apex: {lv_apex}")
-    rv_apex = None
-    if has_rv:
-        if apex_rv is None:
-            rv_apex = fiber_laplace.find_apex(
-                mesh, ffun, processed_markers["rv"], processed_markers["tv"]
+    if coordinates is not None:
+        ignored = [
+            n
+            for n, v in (
+                ("apex_lv", apex_lv),
+                ("apex_rv", apex_rv),
+                ("petsc_options", petsc_options),
             )
-        else:
-            rv_apex = np.asarray(apex_rv, dtype=np.float64)
-        logger.info(f"RV apex: {rv_apex}")
-
-    logger.info("Calculating scalar fields")
-    with dolfinx.common.Timer(TIMER_LAPLACE):
-        solutions = fiber_laplace.doste_laplacians(
-            mesh, ffun, processed_markers, lv_apex, rv_apex, petsc_options=petsc_options
+            if v is not None
+        ]
+        if ignored:
+            logger.warning(
+                f"{', '.join(ignored)} ignored: the Laplace solutions are taken from coordinates"
+            )
+        keys = ["phi", "psi_lv_basal", "psi_lv_ot", "w_lv"]
+        if has_rv:
+            keys += ["lv_rv", "psi_rv_basal", "psi_rv_ot", "w_rv"]
+        logger.info(f"Apices of the coordinates: {coordinates.options.get('doste_apex')}")
+        with dolfinx.common.Timer(TIMER_LAPLACE):
+            solutions = laplace_from_coordinates(coordinates, mesh, "doste", keys)
+    else:
+        solutions = _solve_laplace(
+            mesh, ffun, processed_markers, has_rv, apex_lv, apex_rv, petsc_options
         )
 
     logger.info("Calculating gradients")

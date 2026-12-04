@@ -318,3 +318,91 @@ def test_fibers_rank_independent(name, space):
                 failures.append((method, vector, bad[:5].tolist(), len(bad)))
     failures = [f for rank in comm.allgather(failures) for f in rank]
     assert not failures, failures
+
+
+# --- coordinates= ------------------------------------------------------------------------------
+
+SPACES = ["P_1", "Quadrature_4", "DG_1"]
+
+
+@pytest.fixture(scope="module")
+def ukb_coordinates():
+    """The UKB BiV of the references and its Cobiveco coordinates with both fiber methods."""
+    from cardiac_coordinates import compute
+
+    ref = reference("ukb_biv_10", MPI.COMM_WORLD)
+    return ref, compute(ref.mesh, ref.ffun, ref.markers, fiber_methods=("bayer", "doste"))
+
+
+def _fibers_from(ref, method, space, coordinates):
+    if method == "doste":
+        return ldrb.dolfinx_doste(
+            ref.mesh,
+            ref.ffun,
+            ref.params["doste_markers"],
+            fiber_space=space,
+            coordinates=coordinates,
+        )
+    return ldrb.dolfinx_ldrb(
+        ref.mesh, space, ref.ffun, ref.params["ldrb_markers"], coordinates=coordinates
+    )
+
+
+@pytest.mark.parametrize("space", SPACES)
+@pytest.mark.parametrize("method", ["ldrb", "doste"])
+def test_coordinates_argument(method, space, ukb_coordinates, monkeypatch):
+    ref, coordinates = ukb_coordinates
+    expected = _fibers_from(ref, method, space, None)
+
+    def no_solve(*args, **kwargs):
+        raise AssertionError("the Laplace problems are solved again")
+
+    monkeypatch.setattr(fiber_laplace, "bayer_laplacians", no_solve)
+    monkeypatch.setattr(fiber_laplace, "doste_laplacians", no_solve)
+    system = _fibers_from(ref, method, space, coordinates)
+    for vector in ("f0", "s0", "n0"):
+        a, b = getattr(system, vector), getattr(expected, vector)
+        n = a.function_space.dofmap.index_map.size_local * a.function_space.dofmap.bs
+        assert np.allclose(a.x.array[:n], b.x.array[:n], rtol=0, atol=1e-12), vector
+
+
+@pytest.mark.parametrize("method", ["ldrb", "doste"])
+def test_coordinates_missing_keys(method):
+    from cardiac_coordinates import compute
+
+    ref = reference("ukb_biv_10", MPI.COMM_WORLD)
+    other = "doste" if method == "ldrb" else "bayer"
+    coordinates = compute(ref.mesh, ref.ffun, ref.markers, fiber_methods=(other,))
+    wanted = "bayer" if method == "ldrb" else "doste"
+    with pytest.raises(ValueError, match=rf"lack.*{wanted}/.*fiber_methods=\(\"{wanted}\",\)"):
+        _fibers_from(ref, method, "P_1", coordinates)
+
+
+def test_coordinates_of_another_mesh():
+    from cardiac_coordinates import compute
+
+    ref = reference("ukb_biv_10", MPI.COMM_WORLD)
+    coordinates = compute(ref.mesh, ref.ffun, ref.markers, fiber_methods=("bayer",))
+    other = reference("ukb_biv_10", MPI.COMM_WORLD)
+    with pytest.raises(ValueError, match="another mesh"):
+        ldrb.dolfinx_ldrb(
+            other.mesh, "P_1", other.ffun, other.params["ldrb_markers"], coordinates=coordinates
+        )
+
+
+def test_ignored_arguments_with_coordinates_are_warned_about(ukb_coordinates, caplog):
+    """The apices and the PETSc options only matter for solves, which the coordinates replace."""
+    ref, coordinates = ukb_coordinates
+    lv = np.array(coordinates.options["doste_apex"]["lv"])
+    with caplog.at_level("WARNING", logger="ldrb"):
+        ldrb.dolfinx_doste(
+            ref.mesh,
+            ref.ffun,
+            ref.params["doste_markers"],
+            apex_lv=lv + 5.0,
+            petsc_options={"ksp_type": "preonly", "pc_type": "lu"},
+            coordinates=coordinates,
+        )
+    if MPI.COMM_WORLD.rank == 0:
+        text = caplog.text
+        assert "apex_lv" in text and "petsc_options" in text and "ignored" in text

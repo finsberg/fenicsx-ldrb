@@ -124,6 +124,16 @@ The Laplace problems of both methods are solved by [cardiac-coordinates](https:/
 | `ldrb.doste.find_apex` | `cardiac_coordinates.fiber_laplace.find_apex` |
 | `ldrb.utils.laplace_space`, `ldrb.utils.closest_dofs` | the functions of the same names in `cardiac_coordinates.fiber_laplace` |
 
+To solve the Laplace problems only once when you also need the Cobiveco coordinates, compute them with the fiber methods you need and pass the result with `coordinates=` (the solutions are those of the package's markers, and `petsc_options` of cardiac-coordinates are used):
+```python
+import cardiac_coordinates, ldrb
+
+coordinates = cardiac_coordinates.compute(mesh, ffun, markers, fiber_methods=("bayer", "doste"))
+bayer = ldrb.dolfinx_ldrb(mesh, "P_1", ffun, ldrb_markers, coordinates=coordinates)
+doste = ldrb.dolfinx_doste(mesh, ffun, doste_markers, coordinates=coordinates)
+```
+The fibers equal those of the calls without `coordinates`. The coordinates must have been computed on the same mesh object, with `fiber_methods` containing `"bayer"` (for `dolfinx_ldrb`) or `"doste"` (for `dolfinx_doste`); otherwise a `ValueError` says what is missing. With `coordinates`, `petsc_options`, `apex_lv` and `apex_rv` are ignored with a warning, since the solutions are given (the apices are those stored in the coordinates).
+
 ## Installation
 ## pip
 Note that you can install the package with `pip`, but then you need to install FEniCSx separatly, see [download](https://fenicsproject.org/download/)

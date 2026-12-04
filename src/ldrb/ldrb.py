@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import dolfinx
 import numpy as np
@@ -14,6 +14,9 @@ from . import io, utils
 
 _dolfinx_version = Version(dolfinx.__version__)
 
+if TYPE_CHECKING:
+    from cardiac_coordinates import Coordinates
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,6 +25,32 @@ logger = logging.getLogger(__name__)
 TIMER_LAPLACE = "ldrb: Laplace solves"
 TIMER_GRADIENTS = "ldrb: gradients"
 TIMER_FRAMES = "ldrb: frames"
+
+
+def laplace_from_coordinates(
+    coordinates: Coordinates, mesh: dolfinx.mesh.Mesh, method: str, keys: list[str]
+) -> dict[str, dolfinx.fem.Function]:
+    """The Laplace solutions ``keys`` of ``method`` (``"bayer"`` or ``"doste"``) of a
+    ``cardiac_coordinates`` result, keyed as ``fiber_laplace.bayer_laplacians`` and
+    ``doste_laplacians`` return them.
+
+    Raises
+    ------
+    ValueError
+        If the coordinates were computed on another mesh or lack some of the keys.
+    """
+    if coordinates.mesh is not mesh:
+        raise ValueError(
+            "coordinates were computed on another mesh than the one passed; compute them with "
+            "cardiac_coordinates.compute on this mesh object"
+        )
+    missing = [f"{method}/{k}" for k in keys if f"{method}/{k}" not in coordinates.laplace]
+    if missing:
+        raise ValueError(
+            f"coordinates lack the Laplace solutions {missing}; compute them with "
+            f'cardiac_coordinates.compute(..., fiber_methods=("{method}",))'
+        )
+    return {k: coordinates.laplace[f"{method}/{k}"] for k in keys}
 
 
 def default_petsc_options() -> dict[str, Any]:
@@ -281,6 +310,7 @@ def dolfinx_ldrb(
     beta_epi_sept: float | None = None,
     epi_only: bool = False,
     petsc_options: dict[str, Any] | None = None,
+    coordinates: Coordinates | None = None,
     **kwargs,
 ) -> io.LDRBOutput:
     r"""
@@ -360,6 +390,14 @@ def dolfinx_ldrb(
         This can be used to set the linear solver and preconditioner.
         If not provided, :func:`default_petsc_options` is used (conjugate gradients with
         algebraic multigrid). Pass ``{"ksp_type": "preonly", "pc_type": "lu"}`` for a direct solver.
+    coordinates : cardiac_coordinates.Coordinates (optional)
+        The result of ``cardiac_coordinates.compute(mesh, ffun, markers,
+        fiber_methods=("bayer",))`` on this mesh. Its Laplace solutions are used instead of
+        solving the problems again (``petsc_options`` is then ignored, with a warning). The
+        solutions are those of the package's markers (the base is BASE plus the valves, the apex
+        is the point farthest from the base), so an ``apex`` marker is not respected. Raises
+        ``ValueError`` if the coordinates were computed on another mesh or lack the keys
+        ``bayer/...``.
 
     The stages are timed with the dolfinx timers ``TIMER_LAPLACE``, ``TIMER_GRADIENTS`` and
     ``TIMER_FRAMES``.
@@ -376,9 +414,23 @@ def dolfinx_ldrb(
         raise ValueError("ffun must be provided to compute LDRB fibers.")
 
     with dolfinx.common.Timer(TIMER_LAPLACE):
-        scalar_solutions = fiber_laplace.bayer_laplacians(
-            mesh, ffun, processed_markers, petsc_options=petsc_options
-        )
+        if coordinates is not None:
+            if petsc_options is not None:
+                logger.warning(
+                    "petsc_options is ignored: the Laplace solutions are taken from coordinates"
+                )
+            if "apex" in processed_markers:
+                logger.warning("The apex marker is ignored: the coordinates have their own apex")
+            scalar_solutions = laplace_from_coordinates(
+                coordinates,
+                mesh,
+                "bayer",
+                ["apex", "lv", "epi"] + (["rv", "lv_rv"] if "rv" in processed_markers else []),
+            )
+        else:
+            scalar_solutions = fiber_laplace.bayer_laplacians(
+                mesh, ffun, processed_markers, petsc_options=petsc_options
+            )
 
     # Create gradients
     logger.info("\nCalculating gradients")
