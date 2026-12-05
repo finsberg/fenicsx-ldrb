@@ -11,6 +11,7 @@ readme = "README.md"
 requires-python = ">=3.8"
 keywords = ["cardiac", "electrophysiology"]
 dependencies = [
+    "cardiac-coordinates>=0.1.0",
     "numpy",
     "numba",
     "io4dolfinx",
@@ -78,6 +79,9 @@ ldrb = "ldrb.cli:main"
 [tool.pytest.ini_options]
 testpaths = [
     "tests"
+]
+markers = [
+    "mpi: tests that must also pass under mpirun -n 2",
 ]
 
 [tool.ruff]

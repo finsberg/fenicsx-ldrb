@@ -2,8 +2,7 @@ from mpi4py import MPI
 
 import dolfinx
 import numpy as np
-
-from ldrb import utils
+from cardiac_coordinates import fiber_laplace
 
 
 def irregular_cube() -> dolfinx.mesh.Mesh:
@@ -30,7 +29,7 @@ def test_closest_dofs_returns_owned_and_ghost_copies():
     failures = []
     for g in ghost_globals[:: max(1, len(ghost_globals) // 25)]:
         point = owned_coords[owned_globals == g][0]
-        dofs = utils.closest_dofs(V, point)
+        dofs = fiber_laplace.closest_dofs(V, point)
         expected = np.flatnonzero(local_globals == g)
         if not np.array_equal(np.sort(dofs), expected):
             failures.append((int(g), dofs.tolist(), expected.tolist()))
@@ -44,7 +43,7 @@ def test_closest_dofs_point_between_nodes():
     V = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
     coords = V.tabulate_dof_coordinates()
     point = np.array([0.5, 0.5, 0.5])
-    dofs = utils.closest_dofs(V, point)
+    dofs = fiber_laplace.closest_dofs(V, point)
     # Exactly one node in the whole mesh is chosen, and it is the closest one
     im = V.dofmap.index_map
     globals_ = set(im.local_to_global(dofs.astype(np.int32)).tolist()) if len(dofs) else set()

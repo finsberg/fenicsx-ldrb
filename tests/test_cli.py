@@ -8,6 +8,15 @@ import ldrb
 import ldrb.cli
 
 
+def _geometry_file(folder):
+    """The single-file geometry cardiac-geometriesx writes: ``geometry.h5`` (0.24 and later), else
+    ``geometry.bp``; mesh and facet tags ("Facet tags") in io4dolfinx format."""
+    for name in ("geometry.h5", "geometry.bp"):
+        if (folder / name).exists():
+            return folder / name
+    raise FileNotFoundError(f"no geometry.h5 or geometry.bp in {folder}")
+
+
 def test_cli_biv(tmp_path):
     comm = MPI.COMM_WORLD
     geodir = comm.bcast(tmp_path / "lv", root=0)
@@ -15,7 +24,7 @@ def test_cli_biv(tmp_path):
     cardiac_geometries.mesh.biv_ellipsoid(outdir=geodir, comm=comm)
     outdir = comm.bcast(tmp_path / "out", root=0)
     args = [
-        str(geodir / "mesh.xdmf"),
+        str(_geometry_file(geodir)),
         "--markers-file",
         str(geodir / "markers.json"),
         "-o",
@@ -32,7 +41,7 @@ def test_cli_ukb_full(tmp_path):
     cardiac_geometries.mesh.ukb(outdir=geodir, comm=comm, create_fibers=False)
     outdir = comm.bcast(tmp_path / "out", root=0)
     args = [
-        str(geodir / "mesh.xdmf"),
+        str(_geometry_file(geodir)),
         "--markers-file",
         str(geodir / "markers.json"),
         "-o",
@@ -49,7 +58,7 @@ def test_cli_ukb_clipped(tmp_path):
     cardiac_geometries.mesh.ukb(outdir=geodir, comm=comm, clipped=True, create_fibers=False)
     outdir = comm.bcast(tmp_path / "out", root=0)
     args = [
-        str(geodir / "mesh.xdmf"),
+        str(_geometry_file(geodir)),
         "--markers-file",
         str(geodir / "markers.json"),
         "-o",

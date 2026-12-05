@@ -113,6 +113,29 @@ The figure below compares the two methods on the UK Biobank mesh, with 60/-60 de
 
 The apex of each ventricle is the point on its endocardium farthest from the inflow valve, unless you pass its coordinates with `apex_lv` and `apex_rv`. The septal interpolation of the paper is not implemented. See the [demo](https://finsberg.github.io/fenicsx-ldrb/demo_doste.html) for a full comparison of the two methods. Note that the command line interface currently only supports `ldrb.dolfinx_ldrb`.
 
+### Laplace solutions come from cardiac-coordinates
+The Laplace problems of both methods are solved by [cardiac-coordinates](https://github.com/finsberg/cardiac-coordinates) (`cardiac_coordinates.fiber_laplace`), which fenicsx-ldrb now depends on; fenicsx-ldrb builds the fibers from the solutions. The fibers equal those of fenicsx-ldrb 0.5.0, except at dofs where the choice of the apex point is a tie that the old code broke by the MPI partition and the new code breaks the same way on any number of ranks. The functions that solved the problems are deprecated and raise a `DeprecationWarning`; they will be removed in the next major release:
+
+| Deprecated | Use |
+|---|---|
+| `ldrb.ldrb.scalar_laplacians(mesh, markers, ffun)` (also `ldrb.scalar_laplacians`) | `cardiac_coordinates.fiber_laplace.bayer_laplacians(mesh, ffun, markers)` |
+| `ldrb.ldrb.apex_to_base(mesh, base_marker, ffun, ...)` | `cardiac_coordinates.fiber_laplace.apex_to_base(mesh, ffun, base_markers, ...)` |
+| `ldrb.doste.scalar_laplacians` | `cardiac_coordinates.fiber_laplace.doste_laplacians` |
+| `ldrb.doste.find_apex` | `cardiac_coordinates.fiber_laplace.find_apex` |
+| `ldrb.utils.laplace_space`, `ldrb.utils.closest_dofs` | the functions of the same names in `cardiac_coordinates.fiber_laplace` |
+| `ldrb.ldrb.solve_with_exact_bcs`, `ldrb.ldrb.find_cases_and_boundaries` | `cardiac_coordinates.fiber_laplace.bayer_laplacians` (which solves with exact Dirichlet values and finds the cases itself) |
+| `ldrb.aha.gernerate_aha_biv(mesh, ffun, markers, ...)` | `cardiac_coordinates.aha.ldrb_aha(mesh, ffun, ldrb.ldrb.transform_markers(markers), ...)` |
+
+To solve the Laplace problems only once when you also need the Cobiveco coordinates, compute them with the fiber methods you need and pass the result with `coordinates=` (the solutions are those of the package's markers, and `petsc_options` of cardiac-coordinates are used):
+```python
+import cardiac_coordinates, ldrb
+
+coordinates = cardiac_coordinates.compute(mesh, ffun, markers, fiber_methods=("bayer", "doste"))
+bayer = ldrb.dolfinx_ldrb(mesh, "P_1", ffun, ldrb_markers, coordinates=coordinates)
+doste = ldrb.dolfinx_doste(mesh, ffun, doste_markers, coordinates=coordinates)
+```
+The fibers equal those of the calls without `coordinates`. The coordinates must have been computed on the same mesh object, with `fiber_methods` containing `"bayer"` (for `dolfinx_ldrb`) or `"doste"` (for `dolfinx_doste`); otherwise a `ValueError` says what is missing. With `coordinates`, `petsc_options`, `apex_lv` and `apex_rv` are ignored with a warning, since the solutions are given (the apices are those stored in the coordinates).
+
 ## Installation
 ## pip
 Note that you can install the package with `pip`, but then you need to install FEniCSx separatly, see [download](https://fenicsproject.org/download/)
