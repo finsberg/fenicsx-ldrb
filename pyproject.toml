@@ -11,7 +11,7 @@ readme = "README.md"
 requires-python = ">=3.8"
 keywords = ["cardiac", "electrophysiology"]
 dependencies = [
-    "cardiac-coordinates",  # lower bound (the release with `aha` and `fiber_laplace`) is set at release
+    "cardiac-coordinates>=0.1.0",
     "numpy",
     "numba",
     "io4dolfinx",
