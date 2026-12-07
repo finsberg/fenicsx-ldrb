@@ -15,6 +15,7 @@ dependencies = [
     "numba",
     "io4dolfinx",
     "scipy",
+    "packaging",
 ]
 
 [project.urls]
