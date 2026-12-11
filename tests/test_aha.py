@@ -6,6 +6,7 @@ from mpi4py import MPI
 
 import numpy as np
 import pytest
+from deprecation import deprecated
 from integration_reference import load
 
 import cardiac_geometries
@@ -32,7 +33,7 @@ def test_aha_biv_clipped(tmp_path: Path):
         char_length_min=char_length,
         clipped=True,
     )
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         aha = ldrb.aha.gernerate_aha_biv(
             mesh=geo.mesh,
             ffun=geo.ffun,
@@ -65,7 +66,7 @@ def test_aha_biv_full(tmp_path: Path):
         char_length_min=char_length,
         clipped=False,
     )
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         aha = ldrb.aha.gernerate_aha_biv(
             mesh=geo.mesh,
             ffun=geo.ffun,
@@ -90,7 +91,7 @@ def test_gernerate_aha_biv_warns_and_matches_release(case):
         "ldrb.aha.gernerate_aha_biv is deprecated and will be removed in the next major release; "
         "use cardiac_coordinates.aha.ldrb_aha"
     )
-    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+    with deprecated(match=re.escape(message)):
         f = ldrb.aha.gernerate_aha_biv(r.mesh, r.ffun, r.params["ldrb_markers"], **kwargs)
     n = r.mesh.topology.index_map(r.mesh.topology.dim).size_local
     assert np.array_equal(f.x.array[:n], r.cell_values(f"ldrb_aha_{case}"))
@@ -121,7 +122,7 @@ def test_gernerate_aha_biv_accepts_the_markers_of_the_release(form):
     else:
         markers = {k: np.int64(v[0]) for k, v in r.params["ldrb_markers"].items()}
     kwargs = r.params["ldrb_aha_defaults_kwargs"]
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         f = ldrb.aha.gernerate_aha_biv(r.mesh, r.ffun, markers, **kwargs)
     n = r.mesh.topology.index_map(r.mesh.topology.dim).size_local
     assert np.array_equal(f.x.array[:n], r.cell_values("ldrb_aha_defaults"))
@@ -139,7 +140,7 @@ def test_gernerate_aha_biv_default_markers():
     values = np.array([retag.get(int(v), 0) for v in r.ffun.values], dtype=np.int32)
     ffun = dolfinx.mesh.meshtags(r.mesh, r.ffun.dim, r.ffun.indices, values)
     kwargs = r.params["ldrb_aha_defaults_kwargs"]
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         f = ldrb.aha.gernerate_aha_biv(r.mesh, ffun, None, **kwargs)
     n = r.mesh.topology.index_map(r.mesh.topology.dim).size_local
     assert np.array_equal(f.x.array[:n], r.cell_values("ldrb_aha_defaults"))
@@ -147,5 +148,5 @@ def test_gernerate_aha_biv_default_markers():
 
 def test_gernerate_aha_biv_requires_ffun():
     r = load("ukb_biv_clipped_10", comm)
-    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="ffun must be provided"):
+    with deprecated(), pytest.raises(ValueError, match="ffun must be provided"):
         ldrb.aha.gernerate_aha_biv(r.mesh, None, r.markers)

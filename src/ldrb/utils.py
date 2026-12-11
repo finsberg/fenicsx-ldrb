@@ -11,9 +11,14 @@ import numpy as np
 try:
     from cardiac_coordinates import fiber_laplace
     from cardiac_coordinates.aha import ldrb_aha  # noqa: F401 (used as utils.ldrb_aha)
+
+    #: whether the fallback is used (cardiac-coordinates is not installed)
+    FALLBACK = False
 except ImportError:
     from . import _fallback as fiber_laplace  # type: ignore[no-redef]
     from ._fallback import ldrb_aha  # type: ignore[no-redef]  # noqa: F401
+
+    FALLBACK = True
 
 QUADRATURE_FAMILY = 100
 
@@ -82,7 +87,10 @@ def geometry_degree(mesh: dolfinx.mesh.Mesh) -> int:
 
 def deprecated(old: str, new: str) -> None:
     """Warn that the function ``old`` is deprecated in favour of ``new`` (qualified names), at the
-    caller of the deprecated function."""
+    caller of the deprecated function. Silent with the fallback: ``new`` is in cardiac-coordinates,
+    which is then not installed (the deprecation starts once it is on conda-forge)."""
+    if FALLBACK:
+        return
     warnings.warn(
         f"{old} is deprecated and will be removed in the next major release; use {new}",
         DeprecationWarning,

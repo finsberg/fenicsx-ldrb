@@ -22,6 +22,13 @@ sys.modules["cardiac_coordinates"] = None  # import cardiac_coordinates raises I
 import ldrb, ldrb.utils
 assert ldrb.utils.fiber_laplace.__name__ == "ldrb._fallback", ldrb.utils.fiber_laplace
 assert ldrb.utils.ldrb_aha.__module__ == "ldrb._fallback", ldrb.utils.ldrb_aha
+assert ldrb.utils.FALLBACK
+# the deprecation wrappers are silent: their replacements are in cardiac-coordinates
+import warnings
+import dolfinx
+from mpi4py import MPI
+warnings.simplefilter("error", DeprecationWarning)
+ldrb.utils.laplace_space(dolfinx.mesh.create_unit_cube(MPI.COMM_SELF, 2, 2, 2))
 """
 
 

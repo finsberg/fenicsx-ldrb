@@ -13,6 +13,7 @@ from mpi4py import MPI
 
 import numpy as np
 import pytest
+from deprecation import deprecated
 from integration_reference import load
 
 import ldrb
@@ -234,7 +235,7 @@ WRAPPERS = [
 def test_wrapper_warns_and_matches(name):
     wrapper, new, call_old, call_new, compare, new_name = wrapper_cases()[name]
     qualified = old_name(name)
-    with pytest.warns(DeprecationWarning, match=re.escape(deprecation(qualified, new_name))):
+    with deprecated(match=re.escape(deprecation(qualified, new_name))):
         result = call_old(wrapper)
     compare(result, call_new(new))
     recorded = reference("lv_ellipsoid", MPI.COMM_WORLD).signatures
@@ -252,9 +253,9 @@ def test_wrapper_maps_the_old_argument_order_of_apex_to_base(monkeypatch):
 
     monkeypatch.setattr(fiber_laplace, "apex_to_base", spy)
     mesh, ffun, base, options, apex = "mesh", "ffun", [1], {"ksp_type": "preonly"}, [2]
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         assert ldrb.ldrb.apex_to_base(mesh, base, ffun, options, apex) == "result"
-    with pytest.warns(DeprecationWarning):
+    with deprecated():
         ldrb.ldrb.apex_to_base(mesh, base, ffun, petsc_options=options, apex_marker=apex)
     for args, kwargs in calls:
         bound = inspect.signature(_new).bind(*args, **kwargs)
@@ -310,7 +311,7 @@ def test_solve_with_exact_bcs_warns_and_matches_release():
     message = deprecation(
         "ldrb.ldrb.solve_with_exact_bcs", "cardiac_coordinates.fiber_laplace.bayer_laplacians"
     )
-    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+    with deprecated(match=re.escape(message)):
         uh = ldrb.ldrb.solve_with_exact_bcs(problem, bcs)
     assert isinstance(uh, dolfinx.fem.Function)
     assert np.all(uh.x.array[dofs] == 1.0)
@@ -327,7 +328,7 @@ def test_find_cases_and_boundaries_warns_and_matches_release():
         "cardiac_coordinates.fiber_laplace.bayer_laplacians",
     )
     markers = {"base": [1], "lv": [2], "rv": [3], "epi": [4], "apex": [5], "other": [6]}
-    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+    with deprecated(match=re.escape(message)):
         cases, boundaries = ldrb.ldrb.find_cases_and_boundaries(markers)
     assert cases == ["lv", "rv", "epi"]
     assert boundaries == ["base", "lv", "rv", "epi", "apex"]
