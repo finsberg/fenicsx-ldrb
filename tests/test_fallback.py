@@ -26,6 +26,8 @@ assert ldrb.utils.ldrb_aha.__module__ == "ldrb._fallback", ldrb.utils.ldrb_aha
 
 
 def test_without_cardiac_coordinates_the_fallback_is_used():
+    if MPI.COMM_WORLD.size > 1:
+        pytest.skip("a serial subprocess (it cannot initialise MPI inside mpirun)")
     subprocess.run([sys.executable, "-c", WITHOUT], check=True)
 
 
