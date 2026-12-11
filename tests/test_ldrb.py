@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 import scifem
 import ufl
-from cardiac_coordinates import fiber_laplace
 
 import cardiac_geometries
 import ldrb
+from ldrb.utils import fiber_laplace
 
 tol = 1e-12
 

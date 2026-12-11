@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Any
 import dolfinx
 import numpy as np
 import ufl
-from cardiac_coordinates import fiber_laplace
 from dolfinx.fem.petsc import LinearProblem
 from packaging.version import Version
 
 from . import io, utils
+from .utils import fiber_laplace
 
 _dolfinx_version = Version(dolfinx.__version__)
 

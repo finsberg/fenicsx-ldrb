@@ -50,12 +50,10 @@ def gernerate_aha_biv(
 
     """
     utils.deprecated("ldrb.aha.gernerate_aha_biv", "cardiac_coordinates.aha.ldrb_aha")
-    from cardiac_coordinates.aha import ldrb_aha
-
     if ffun is None:
         raise ValueError("ffun must be provided to compute the AHA regions.")
 
-    return ldrb_aha(
+    return utils.ldrb_aha(
         mesh,
         ffun,
         transform_markers(process_markers(markers)),

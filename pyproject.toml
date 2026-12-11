@@ -11,7 +11,6 @@ readme = "README.md"
 requires-python = ">=3.8"
 keywords = ["cardiac", "electrophysiology"]
 dependencies = [
-    "cardiac-coordinates>=0.1.0",
     "numpy",
     "numba",
     "io4dolfinx",
@@ -25,7 +24,13 @@ Source = "https://github.com/finsberg/fenicsx-ldrb"
 Tracker = "https://github.com/finsberg/fenicsx-ldrb/issues"
 
 [project.optional-dependencies]
+# The Laplace solves; without it, a copy of its functions (ldrb._fallback) is used. Optional until
+# cardiac-coordinates is on conda-forge. Needed for the `coordinates=` argument.
+coordinates = [
+    "cardiac-coordinates>=0.1.0",
+]
 test = [
+    "cardiac-coordinates>=0.1.0",
     "pytest",
     "pytest-cov",
     "cardiac-geometriesx>=0.16.0",

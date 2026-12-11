@@ -2,7 +2,8 @@ from mpi4py import MPI
 
 import dolfinx
 import numpy as np
-from cardiac_coordinates import fiber_laplace
+
+from ldrb.utils import fiber_laplace
 
 
 def irregular_cube() -> dolfinx.mesh.Mesh:

@@ -41,7 +41,6 @@ from typing import TYPE_CHECKING, Any, Sequence
 import dolfinx
 import numba
 import numpy as np
-from cardiac_coordinates import fiber_laplace
 
 from . import io, utils
 from .calculus import axis, normalize
@@ -55,6 +54,7 @@ from .ldrb import (
     process_markers,
     project_gradients,
 )
+from .utils import fiber_laplace
 
 if TYPE_CHECKING:
     from cardiac_coordinates import Coordinates

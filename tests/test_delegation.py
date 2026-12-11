@@ -13,10 +13,10 @@ from mpi4py import MPI
 
 import numpy as np
 import pytest
-from cardiac_coordinates import fiber_laplace
 from integration_reference import load
 
 import ldrb
+from ldrb.utils import fiber_laplace
 
 FIBERS = Path(__file__).parent / "data" / "fibers"
 TOL = 1e-8
@@ -387,7 +387,7 @@ SPACES = ["P_1", "Quadrature_4", "DG_1"]
 @pytest.fixture(scope="module")
 def ukb_coordinates():
     """The UKB BiV of the references and its Cobiveco coordinates with both fiber methods."""
-    from cardiac_coordinates import compute
+    compute = pytest.importorskip("cardiac_coordinates").compute
 
     ref = reference("ukb_biv_10", MPI.COMM_WORLD)
     return ref, compute(ref.mesh, ref.ffun, ref.markers, fiber_methods=("bayer", "doste"))
@@ -427,7 +427,7 @@ def test_coordinates_argument(method, space, ukb_coordinates, monkeypatch):
 
 @pytest.mark.parametrize("method", ["ldrb", "doste"])
 def test_coordinates_missing_keys(method):
-    from cardiac_coordinates import compute
+    compute = pytest.importorskip("cardiac_coordinates").compute
 
     ref = reference("ukb_biv_10", MPI.COMM_WORLD)
     other = "doste" if method == "ldrb" else "bayer"
@@ -438,7 +438,7 @@ def test_coordinates_missing_keys(method):
 
 
 def test_coordinates_of_another_mesh():
-    from cardiac_coordinates import compute
+    compute = pytest.importorskip("cardiac_coordinates").compute
 
     ref = reference("ukb_biv_10", MPI.COMM_WORLD)
     coordinates = compute(ref.mesh, ref.ffun, ref.markers, fiber_methods=("bayer",))

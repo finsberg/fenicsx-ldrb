@@ -2,10 +2,10 @@ from mpi4py import MPI
 
 import numpy as np
 import pytest
-from cardiac_coordinates import fiber_laplace
 
 import cardiac_geometries
 import ldrb
+from ldrb.utils import fiber_laplace
 
 try:
     import ukb.cli

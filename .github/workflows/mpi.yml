@@ -27,3 +27,8 @@ jobs:
 
       - name: Run tests wit numba disabled
         run: mpirun -n 2 python3 -m pytest -v
+
+      - name: Run tests without cardiac-coordinates (the fallback, ldrb._fallback)
+        run: |
+          python3 -m pip uninstall -y cardiac-coordinates
+          mpirun -n 2 python3 -m pytest -v

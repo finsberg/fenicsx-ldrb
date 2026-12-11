@@ -5,7 +5,15 @@ from typing import Iterable, Sequence
 import basix
 import dolfinx
 import numpy as np
-from cardiac_coordinates import fiber_laplace
+
+# cardiac-coordinates does the Laplace solves; without it (an optional dependency until it is on
+# conda-forge) a copy of the functions fenicsx-ldrb uses, from cardiac-coordinates 0.1.0.
+try:
+    from cardiac_coordinates import fiber_laplace
+    from cardiac_coordinates.aha import ldrb_aha  # noqa: F401 (used as utils.ldrb_aha)
+except ImportError:
+    from . import _fallback as fiber_laplace  # type: ignore[no-redef]
+    from ._fallback import ldrb_aha  # type: ignore[no-redef]  # noqa: F401
 
 QUADRATURE_FAMILY = 100
 
