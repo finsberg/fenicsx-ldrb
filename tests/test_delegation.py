@@ -112,6 +112,14 @@ def fibers(ref, markers, space, doste=False):
 # --- fibers equal the release's ----------------------------------------------------------------
 
 
+def quadrature_points(mesh, space: str) -> int:
+    """The number of points per cell of the default quadrature rule of ``Quadrature_<degree>``."""
+    import basix
+
+    points, _ = basix.make_quadrature(mesh.basix_cell(), int(space.split("_")[1]))
+    return len(points)
+
+
 def check_equal_up_to_ties(ref, system, space, prefix, comm, label):
     failures = []
     for vector in ("f0", "s0", "n0"):
@@ -133,9 +141,22 @@ def test_fibers_match_release(name, form, spaces):
     ref = reference(name, comm)
     markers = bayer_markers(ref, name, form)
     prefix = "bayer_" if name == "ukb_biv_10" else ""
+    not_compared = []
     for space in spaces:
+        if space.startswith("Quadrature"):
+            nq = quadrature_points(ref.mesh, space)
+            stored = ref.expected[f"{prefix}{space}_f0"].shape[1]
+            if nq != stored:
+                not_compared.append(f"{space} ({nq} points per cell, the reference {stored})")
+                continue
         system = fibers(ref, markers, space)
         check_equal_up_to_ties(ref, system, space, prefix, comm, f"{name}-{form}")
+    if not_compared:
+        pytest.skip(
+            f"compared in {[s for s in spaces if not s.startswith('Quadrature')]}, not in "
+            f"{not_compared}: basix's default quadrature rule differs from the one of the "
+            "reference fibers (fenicsx-ldrb 0.5.0)"
+        )
 
 
 @pytest.mark.parametrize("form", ["int", "list"])
@@ -239,7 +260,50 @@ def test_wrapper_warns_and_matches(name):
         result = call_old(wrapper)
     compare(result, call_new(new))
     recorded = reference("lv_ellipsoid", MPI.COMM_WORLD).signatures
-    assert str(inspect.signature(wrapper)) == recorded[qualified]
+    assert pep604(str(inspect.signature(wrapper))) == pep604(recorded[qualified])
+
+
+def pep604(signature: str) -> str:
+    """``signature`` with ``Union[A, B]`` written ``A | B`` and ``Optional[A]`` written
+    ``A | None``: Python 3.14 prints the old forms in the new way, and the signatures were recorded
+    with an earlier Python."""
+    out, i = "", 0
+    while True:
+        starts = [(signature.find(w, i), w) for w in ("Union[", "Optional[")]
+        starts = [
+            (j, w) for j, w in starts if j >= 0 and (j == 0 or not signature[j - 1].isalnum())
+        ]
+        if not starts:
+            return out + signature[i:]
+        j, word = min(starts)
+        if signature[j - 7 : j] == "typing.":
+            out += signature[i : j - 7]
+        else:
+            out += signature[i:j]
+        k, depth, parts, start = j + len(word), 1, [], j + len(word)
+        while depth:
+            c = signature[k]
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+            elif c == "," and depth == 1:
+                parts.append(signature[start:k])
+                start = k + 1
+            k += 1
+        parts.append(signature[start : k - 1])
+        parts = [pep604(p.strip()) for p in parts]
+        if word == "Optional[":
+            parts.append("None")
+        out += " | ".join(parts)
+        i = k
+
+
+def test_pep604():
+    old = "(V: X, point: Union[Sequence[float], numpy.ndarray], a: typing.Optional[dict[str, int]])"
+    new = "(V: X, point: Sequence[float] | numpy.ndarray, a: dict[str, int] | None)"
+    assert pep604(old) == new
+    assert pep604(new) == new
 
 
 def test_wrapper_maps_the_old_argument_order_of_apex_to_base(monkeypatch):

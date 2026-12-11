@@ -34,6 +34,10 @@ jobs:
           python3 -m pip install git+https://github.com/scientificcomputing/io4dolfinx.git
           python3 -m pip install git+https://github.com/ComputationalPhysiology/cardiac-geometriesx.git
 
+      - name: Install scifem on stable (built against the image's dolfinx)
+        if: ${{ matrix.container == 'ghcr.io/fenics/dolfinx/dolfinx:stable' }}
+        run: python3 -m pip install scifem --no-build-isolation
+
       - name: Install package
         run: python3 -m pip install .[test]
 
