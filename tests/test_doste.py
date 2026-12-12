@@ -5,6 +5,7 @@ import pytest
 
 import cardiac_geometries
 import ldrb
+from ldrb.utils import fiber_laplace
 
 try:
     import ukb.cli
@@ -318,8 +319,8 @@ def test_biv_default_solver_matches_lu_and_records_timers(biv_geometry):
 @pytest.mark.skipif(not HAS_UKB, reason="ukb-atlas is not installed")
 def test_biv_given_apex_matches_default(biv_geometry):
     geo, markers = biv_geometry
-    apex_lv = ldrb.doste.find_apex(geo.mesh, geo.ffun, [markers["lv"]], [markers["mv"]])
-    apex_rv = ldrb.doste.find_apex(geo.mesh, geo.ffun, [markers["rv"]], [markers["tv"]])
+    apex_lv = fiber_laplace.find_apex(geo.mesh, geo.ffun, [markers["lv"]], [markers["mv"]])
+    apex_rv = fiber_laplace.find_apex(geo.mesh, geo.ffun, [markers["rv"]], [markers["tv"]])
     default = ldrb.dolfinx_doste(geo.mesh, geo.ffun, markers)
     given = ldrb.dolfinx_doste(geo.mesh, geo.ffun, markers, apex_lv=apex_lv, apex_rv=apex_rv)
     assert np.allclose(default.f0.x.array, given.f0.x.array)

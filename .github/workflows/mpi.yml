@@ -22,8 +22,16 @@ jobs:
       - name: Install h5py with MPI support
         run: HDF5_MPI=ON HDF5_PKGCONFIG_NAME="hdf5" python3 -m pip install h5py --no-build-isolation --no-binary=h5py
 
+      - name: Install scifem (built against the image's dolfinx)
+        run: python3 -m pip install scifem --no-build-isolation
+
       - name: Install package
         run: python3 -m pip install .[test]
 
       - name: Run tests wit numba disabled
         run: mpirun -n 2 python3 -m pytest -v
+
+      - name: Run tests without cardiac-coordinates (the fallback, ldrb._fallback)
+        run: |
+          python3 -m pip uninstall -y cardiac-coordinates
+          mpirun -n 2 python3 -m pytest -v

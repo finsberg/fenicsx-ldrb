@@ -31,6 +31,11 @@ jobs:
       - name: Install dependencies for pyvista
         run: apt-get update && apt-get install -y libxrender1
 
+      - name: Install scifem (built against the image's dolfinx)
+        run: |
+          python3 -m pip install --group build-scifem
+          python3 -m pip install scifem --no-build-isolation
+
       - name: Install dependencies
         run: python3 -m pip install ".[docs]"
 
