@@ -10,6 +10,7 @@ import ufl
 
 import cardiac_geometries
 import ldrb
+from ldrb.utils import fiber_laplace
 
 tol = 1e-12
 
@@ -100,7 +101,7 @@ def test_scalar_laplacians():
         ),
     )
 
-    solutions = ldrb.ldrb.scalar_laplacians(
+    solutions = fiber_laplace.bayer_laplacians(
         mesh=mesh,
         ffun=tags,
         markers=dict(lv=[endo_marker], epi=[epi_marker], base=[base_marker]),
@@ -124,7 +125,9 @@ def test_scalar_laplacians():
 
 
 def test_apex_to_base(lv_geometry):
-    apex = ldrb.ldrb.apex_to_base(lv_geometry.mesh, lv_geometry.markers["base"], lv_geometry.ffun)
+    apex = fiber_laplace.apex_to_base(
+        lv_geometry.mesh, lv_geometry.ffun, lv_geometry.markers["base"]
+    )
     assert np.isclose(lv_geometry.mesh.comm.allreduce(apex.x.array.max(), op=MPI.MAX), 1.0)
     assert np.isclose(lv_geometry.mesh.comm.allreduce(apex.x.array.min(), op=MPI.MIN), 0.0)
 
@@ -194,7 +197,7 @@ def lv_geometry_higher_order(request, tmpdir_factory):
 
 def test_apex_to_base_higher_order(lv_geometry_higher_order):
     geo = lv_geometry_higher_order
-    apex = ldrb.ldrb.apex_to_base(geo.mesh, geo.markers["base"], geo.ffun)
+    apex = fiber_laplace.apex_to_base(geo.mesh, geo.ffun, geo.markers["base"])
     assert degree(apex) == geo.mesh.ufl_domain().ufl_coordinate_element().degree
     assert np.isclose(geo.mesh.comm.allreduce(apex.x.array.max(), op=MPI.MAX), 1.0)
     assert np.isclose(geo.mesh.comm.allreduce(apex.x.array.min(), op=MPI.MIN), 0.0)
@@ -220,10 +223,10 @@ def test_scalar_laplacians_are_as_accurate_as_the_geometry(tmp_path):
             order=order,
         )
         m = geo.markers
-        solutions = ldrb.ldrb.scalar_laplacians(
+        solutions = fiber_laplace.bayer_laplacians(
             mesh=geo.mesh,
-            markers={"lv": [m["ENDO"][0]], "epi": [m["EPI"][0]], "base": [m["BASE"][0]]},
             ffun=geo.ffun,
+            markers={"lv": [m["ENDO"][0]], "epi": [m["EPI"][0]], "base": [m["BASE"][0]]},
         )
         assert all(degree(f) == order for f in solutions.values())
         x = ufl.SpatialCoordinate(geo.mesh)
@@ -272,8 +275,8 @@ def slab_geometry(tmpdir_factory):
 
 def test_apex_to_base_with_apex_surface(slab_geometry):
     geo = slab_geometry
-    apex = ldrb.ldrb.apex_to_base(
-        geo.mesh, geo.markers["base"], geo.ffun, apex_marker=geo.markers["apex"]
+    apex = fiber_laplace.apex_to_base(
+        geo.mesh, geo.ffun, geo.markers["base"], apex_markers=geo.markers["apex"]
     )
     z = apex.function_space.tabulate_dof_coordinates()[:, 2]
     # Dirichlet 0 on the whole apex face and 1 on the base face: the exact solution is z / 3

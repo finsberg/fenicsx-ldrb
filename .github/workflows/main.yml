@@ -34,6 +34,10 @@ jobs:
           python3 -m pip install git+https://github.com/scientificcomputing/io4dolfinx.git
           python3 -m pip install git+https://github.com/ComputationalPhysiology/cardiac-geometriesx.git
 
+      - name: Install scifem on stable (built against the image's dolfinx)
+        if: ${{ matrix.container == 'ghcr.io/fenics/dolfinx/dolfinx:stable' }}
+        run: python3 -m pip install scifem --no-build-isolation
+
       - name: Install package
         run: python3 -m pip install .[test]
 
@@ -44,6 +48,11 @@ jobs:
         env:
           NUMBA_DISABLE_JIT: 1
         run: python3 -m pytest  --cov=ldrb --cov-report=html --cov-report=term-missing -v
+
+      - name: Run tests without cardiac-coordinates (the fallback, ldrb._fallback)
+        run: |
+          python3 -m pip uninstall -y cardiac-coordinates
+          python3 -m pytest -v
 
       - name: Extract Coverage
         run: |
