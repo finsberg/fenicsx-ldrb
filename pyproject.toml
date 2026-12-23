@@ -34,9 +34,9 @@ test = [
     "cardiac-coordinates>=0.1.0",
     "pytest",
     "pytest-cov",
-    "cardiac-geometriesx>=0.16.0",
+    "cardiac-geometriesx>=0.27.0",
     "scifem",
-    "ukb-atlas>=2.1.0",
+    "ukb-atlas>=2.4.0",
     "pyvista",
 ]
 dev = [
@@ -50,8 +50,8 @@ pypi = [
     "build"
 ]
 demos = [
-   "cardiac-geometriesx>=0.16.0",
-   "ukb-atlas>=2.1.0",
+   "cardiac-geometriesx>=0.27.0",
+   "ukb-atlas>=2.4.0",
 ]
 docs = [
    "jupyter-book<2.0",
