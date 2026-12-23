@@ -1,16 +1,18 @@
 """The fiber methods on hexahedral meshes (cardiac-geometriesx ``cell_type="hexahedron"``):
 orthonormal systems in every fiber space, the exact slab solution, order 2, Doste on the UKB atlas
-and the CLI."""
+and the CLI; and agreement with the same mesh split into tetrahedra (`hexsplit`), node by node."""
 
 from mpi4py import MPI
 
 import io4dolfinx
 import numpy as np
 import pytest
+from hexsplit import angles, p1_values_at_nodes, split_hexahedra
 
 import cardiac_geometries
 import ldrb
 import ldrb.cli
+from ldrb.utils import fiber_laplace
 
 HEX = {"cell_type": "hexahedron"}
 comm = MPI.COMM_WORLD
@@ -195,3 +197,79 @@ def test_cli_hex_io4dolfinx(tmp_path, suffix):
     assert f0.function_space.mesh.topology.cell_name() == "hexahedron"
     values = owned_vectors(f0)
     assert np.allclose(np.linalg.norm(values, axis=1), 1.0)
+
+
+serial_only = pytest.mark.skipif(
+    comm.size > 1, reason="the split builds the global mesh on one rank"
+)
+
+# Bounds on the fiber angles (degrees) between the hex mesh and the same mesh split into tets, at
+# the hex nodes: the 95th percentile and the share (%) of nodes above 45 degrees, for each of f0,
+# s0 and n0 at the default mesh sizes. Measured (worst of f0, s0, n0; 2026-12-23): lv 14.45 and
+# 1.15%, biv 11.17 and 0.49%, ukb (LDRB) 6.40 and 0.23%, ukb (Doste) 7.10 and 0.43%. The bounds are
+# ceil(1.5 x the 95th percentile) and max(1%, 2 x the share); the BiV's are the design's 15 and 1%.
+AGREEMENT_BOUNDS = {
+    "lv": (22.0, 2.3),
+    "biv": (15.0, 1.0),
+    "ukb": (10.0, 1.0),
+    "ukb-doste": (11.0, 1.0),
+}
+# Bound on the 95th percentile of |difference| of the Laplace solutions at the hex nodes (measured
+# at most 0.032, the LV apex-to-base field)
+LAPLACE_BOUND = 0.05
+
+
+def bayer_markers(geometry, geo) -> dict[str, list[int]]:
+    m = {name: value[0] for name, value in geo.markers.items()}
+    if geometry == "lv":
+        return {"lv": [m["ENDO"]], "epi": [m["EPI"]], "base": [m["BASE"]]}
+    if geometry == "biv":
+        return {"lv": [m["LV"]], "rv": [m["RV"]], "epi": [m["EPI"]], "base": [m["BASE"]]}
+    return {
+        "lv": [m["LV_ENDO"]],
+        "rv": [m["RV_ENDO"]],
+        "epi": [m["EPI"]],
+        "base": [m[valve] for valve in UKB_VALVES],
+    }
+
+
+def assert_agrees(name, hex_system, tet_system, nodes):
+    p95_bound, share_bound = AGREEMENT_BOUNDS[name]
+    for field in ("f0", "s0", "n0"):
+        a = p1_values_at_nodes(getattr(hex_system, field))
+        b = p1_values_at_nodes(getattr(tet_system, field))[nodes]
+        angle = angles(a, b)
+        p95 = float(np.percentile(angle, 95))
+        share = 100.0 * float(np.mean(angle > 45.0))
+        print(f"{name} {field}: median {np.median(angle):.2f} p95 {p95:.2f} >45deg {share:.2f}%")
+        assert p95 < p95_bound, f"{name} {field}: 95th percentile {p95:.2f} >= {p95_bound}"
+        assert share < share_bound, f"{name} {field}: {share:.2f}% above 45 degrees"
+
+
+@serial_only
+@pytest.mark.parametrize("geometry", ["lv", "biv", "ukb"])
+def test_hex_ldrb_agrees_with_tet_split(geometry, request):
+    geo = request.getfixturevalue(f"hex_{geometry}")
+    markers = bayer_markers(geometry, geo)
+    tet, tet_ffun, nodes = split_hexahedra(geo.mesh, geo.ffun)
+    hex_system = ldrb.dolfinx_ldrb(mesh=geo.mesh, ffun=geo.ffun, markers=markers)
+    tet_system = ldrb.dolfinx_ldrb(mesh=tet, ffun=tet_ffun, markers=markers)
+    assert_agrees(geometry, hex_system, tet_system, nodes)
+
+    hex_phi = fiber_laplace.bayer_laplacians(geo.mesh, geo.ffun, markers)
+    tet_phi = fiber_laplace.bayer_laplacians(tet, tet_ffun, markers)
+    for key, phi in hex_phi.items():
+        diff = np.abs(p1_values_at_nodes(phi) - p1_values_at_nodes(tet_phi[key])[nodes])
+        p95 = float(np.percentile(diff, 95))
+        print(f"{geometry} laplace {key}: p95 {p95:.4f} max {diff.max():.4f}")
+        assert p95 < LAPLACE_BOUND, f"{geometry} {key}: 95th percentile {p95:.4f}"
+
+
+@serial_only
+def test_hex_doste_agrees_with_tet_split(hex_ukb):
+    geo = hex_ukb
+    markers = doste_markers(geo)
+    tet, tet_ffun, nodes = split_hexahedra(geo.mesh, geo.ffun)
+    hex_system = ldrb.dolfinx_doste(geo.mesh, geo.ffun, markers)
+    tet_system = ldrb.dolfinx_doste(tet, tet_ffun, markers)
+    assert_agrees("ukb-doste", hex_system, tet_system, nodes)
