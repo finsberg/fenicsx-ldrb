@@ -8,6 +8,9 @@ parts:
     chapters:
     - file: demo.py
     - file: demo_doste.py
+  - caption: Hexahedral meshes
+    chapters:
+    - file: docs/hexahedral.md
   - caption: API documentation
     chapters:
     - file: CONTRIBUTING
