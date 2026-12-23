@@ -96,6 +96,15 @@ def hex_ukb(tmpdir_factory):
     )
 
 
+@pytest.fixture(scope="session")
+def hex_ukb_order2(tmpdir_factory):
+    if not HAS_UKB:
+        pytest.skip("ukb-atlas is not installed")
+    return cardiac_geometries.mesh.ukb(
+        outdir(tmpdir_factory, "hex_ukb_order2"), comm=comm, create_fibers=False, order=2, **HEX
+    )
+
+
 def doste_markers(geo) -> dict[str, int]:
     m = {name: value[0] for name, value in geo.markers.items()}
     missing = [name for name in ("LV_ENDO", "RV_ENDO", "EPI", *UKB_VALVES) if name not in m]
@@ -165,15 +174,28 @@ def test_hex_biv_higher_order(tmpdir_factory, fiber_space):
     assert_orthonormal_fiber_system(system)
 
 
-@pytest.mark.mpi
-@pytest.mark.parametrize("fiber_space", ["P_1", "P_2"])
-def test_hex_doste_orthonormal(hex_ukb, fiber_space):
-    geo = hex_ukb
+def assert_doste_system(geo, fiber_space):
     assert geo.mesh.topology.cell_name() == "hexahedron"
     system = ldrb.dolfinx_doste(geo.mesh, geo.ffun, doste_markers(geo), fiber_space=fiber_space)
     assert_orthonormal_fiber_system(system, atol=1e-8)
     f0, s0, n0 = (owned_vectors(f) for f in (system.f0, system.s0, system.n0))
     assert np.allclose(n0, np.cross(f0, s0))
+    return system
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("fiber_space", ["P_1", "P_2", "dP_0", "dP_1", "Quadrature_2"])
+def test_hex_doste_orthonormal(hex_ukb, fiber_space):
+    assert_doste_system(hex_ukb, fiber_space)
+
+
+@pytest.mark.mpi
+def test_hex_doste_higher_order(hex_ukb_order2):
+    # One case: the order-2 solve takes about a minute; P_2 fibers cover a higher-order space too
+    assert hex_ukb_order2.mesh.geometry.cmap.degree == 2
+    system = assert_doste_system(hex_ukb_order2, "P_2")
+    # The Laplace problems are solved in Lagrange of the geometry's degree
+    assert degree(system.phi) == 2
 
 
 @pytest.mark.mpi

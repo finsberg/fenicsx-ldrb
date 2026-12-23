@@ -9,8 +9,11 @@ It prints markdown tables:
 (a) the hexahedral LV and BiV ellipsoids of cardiac-geometriesx against the same meshes split
     into tetrahedra (24 per hexahedron, `tests/hexsplit.py`, so this script puts `tests/` on
     `sys.path`), compared node by node at two mesh sizes;
-(b) hexahedral and tetrahedral ellipsoids against a fine tetrahedral one, at the nearest dof;
-(c) the versions used.
+(b) hexahedral and tetrahedral ellipsoids against a fine tetrahedral one, at the nearest dof
+    (for the BiV also a finer hexahedral mesh);
+(c) the volume and surface areas of the default tetrahedral and hexahedral BiV ellipsoids;
+(d) the versions used (from the installed package metadata: install this checkout, e.g. with
+    ``pip install -e .``, for fenicsx-ldrb's to be this one's).
 
 LDRB uses alpha = +-60 degrees and beta = 0 with P_1 fibers. Angles ignore the sign of a fiber.
 """
@@ -26,6 +29,7 @@ from mpi4py import MPI
 
 import dolfinx
 import numpy as np
+import ufl
 from scipy.spatial import cKDTree
 
 import cardiac_geometries
@@ -93,14 +97,16 @@ def same_domain(name: str, size: float, folder: Path) -> str:
     )
 
 
-def against_fine(name: str, fine: float, folder: Path) -> list[str]:
+def against_fine(name: str, fine: float, folder: Path, hex_sizes: tuple = (None,)) -> list[str]:
     reference = build(name, folder / "fine", fine)
     ref = fibers(reference.mesh, reference.ffun, markers(reference)).f0
     tree = cKDTree(ref.function_space.tabulate_dof_coordinates())
     ref_values = ref.x.array.reshape(-1, 3)
     rows = []
-    for label, cell_type in (("tetrahedra", "tetrahedron"), ("hexahedra", "hexahedron")):
-        geo = build(name, folder / label, cell_type=cell_type)
+    meshes = [("tetrahedra", "tetrahedron", None)]
+    meshes += [("hexahedra", "hexahedron", size) for size in hex_sizes]
+    for label, cell_type, size in meshes:
+        geo = build(name, folder / f"{label}-{size}", size, cell_type=cell_type)
         f0 = fibers(geo.mesh, geo.ffun, markers(geo)).f0
         _, nearest = tree.query(f0.function_space.tabulate_dof_coordinates())
         angle = angles(f0.x.array.reshape(-1, 3), ref_values[nearest])
@@ -109,6 +115,19 @@ def against_fine(name: str, fine: float, folder: Path) -> list[str]:
             f"{np.percentile(angle, 95):.1f}° | {100 * np.mean(angle > 45):.1f}% |"
         )
     return rows
+
+
+BIV_SURFACES = ("LV", "RV", "EPI", "BASE")
+
+
+def size_row(label: str, geo) -> str:
+    def integral(form) -> float:
+        return comm.allreduce(dolfinx.fem.assemble_scalar(dolfinx.fem.form(form)), op=MPI.SUM)
+
+    ds = ufl.Measure("ds", domain=geo.mesh, subdomain_data=geo.ffun)
+    values = [integral(1 * ufl.dx(domain=geo.mesh))]
+    values += [integral(1 * ds(geo.markers[m][0])) for m in BIV_SURFACES]
+    return f"| {label} | " + " | ".join(f"{v:.2f}" for v in values) + " |"
 
 
 def main() -> None:
@@ -128,11 +147,17 @@ def main() -> None:
         print("\n(b) Default meshes against a fine tetrahedral mesh, at the nearest dof\n")
         print("| Geometry | Mesh | Cells | f0 median | f0 95th pct | > 45° |")
         print("|---|---|---|---|---|---|")
-        for name, fine in (("LV", 1.5), ("BiV", 0.15)):
-            for row in against_fine(name, fine, folder / f"{name}-fine"):
+        for name, fine, hex_sizes in (("LV", 1.5, (None,)), ("BiV", 0.15, (None, 0.2))):
+            for row in against_fine(name, fine, folder / f"{name}-fine", hex_sizes):
                 print(row, flush=True)
 
-    print("\n(c) Versions\n")
+        print("\n(c) The default tetrahedral and hexahedral BiV ellipsoids: volume and areas\n")
+        print("| Mesh | Volume | " + " | ".join(f"{m} area" for m in BIV_SURFACES) + " |")
+        print("|---|---|" + "---|" * len(BIV_SURFACES))
+        for label, cell_type in (("tetrahedra", "tetrahedron"), ("hexahedra", "hexahedron")):
+            print(size_row(label, build("BiV", folder / f"size-{label}", cell_type=cell_type)))
+
+    print("\n(d) Versions\n")
     for package in ("fenicsx-ldrb", "cardiac-geometriesx", "cardiac-geometries-core", "ukb-atlas"):
         try:
             version = importlib.metadata.version(package)
