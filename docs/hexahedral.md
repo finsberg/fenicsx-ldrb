@@ -6,6 +6,7 @@ Both fiber methods, the one of Bayer et al. (`ldrb.dolfinx_ldrb`) and the one of
 - meshes of order 2;
 - the command line interface (`ldrb mesh.h5 --markers-file markers.json`);
 - the Laplace solutions, both from [cardiac-coordinates](https://github.com/ComputationalPhysiology/cardiac-coordinates) and from the copy in fenicsx-ldrb that is used when it is not installed.
+- the `coordinates=` argument, with Cobiveco coordinates computed on the hexahedral mesh by cardiac-coordinates 0.5.0 or later.
 
 This is tested in serial and on 2 MPI processes (`tests/test_hexahedral.py`).
 
