@@ -18,6 +18,7 @@ jobs:
       matrix:
         container: [
           "ghcr.io/fenics/dolfinx/dolfinx:stable",
+          "ghcr.io/fenics/dolfinx/dolfinx:v0.11.0",
           "ghcr.io/fenics/dolfinx/dolfinx:nightly"
         ]
 
@@ -34,8 +35,8 @@ jobs:
           python3 -m pip install git+https://github.com/scientificcomputing/io4dolfinx.git
           python3 -m pip install git+https://github.com/ComputationalPhysiology/cardiac-geometriesx.git
 
-      - name: Install scifem on stable (built against the image's dolfinx)
-        if: ${{ matrix.container == 'ghcr.io/fenics/dolfinx/dolfinx:stable' }}
+      - name: Install scifem on released dolfinx (built against the image's dolfinx)
+        if: ${{ matrix.container != 'ghcr.io/fenics/dolfinx/dolfinx:nightly' }}
         run: python3 -m pip install scifem --no-build-isolation
 
       - name: Install package
