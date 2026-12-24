@@ -198,6 +198,39 @@ def test_hex_doste_higher_order(hex_ukb_order2):
     assert degree(system.phi) == 2
 
 
+@pytest.fixture(scope="session")
+def hex_ukb_coordinates(hex_ukb):
+    """Cobiveco coordinates of the hex UKB mesh with the Laplace solutions of both fiber methods
+    (cardiac-coordinates >= 0.5.0 computes them on hexahedra)."""
+    compute = pytest.importorskip("cardiac_coordinates").compute
+    return compute(hex_ukb.mesh, hex_ukb.ffun, hex_ukb.markers, fiber_methods=("bayer", "doste"))
+
+
+def fibers_from(method, geo, coordinates):
+    if method == "doste":
+        return ldrb.dolfinx_doste(geo.mesh, geo.ffun, doste_markers(geo), coordinates=coordinates)
+    markers = bayer_markers("ukb", geo)
+    return ldrb.dolfinx_ldrb(mesh=geo.mesh, ffun=geo.ffun, markers=markers, coordinates=coordinates)
+
+
+@pytest.mark.mpi
+@pytest.mark.filterwarnings("ignore:Optimization of lambda failed")
+@pytest.mark.parametrize("method", ["ldrb", "doste"])
+def test_hex_coordinates_argument(method, hex_ukb, hex_ukb_coordinates, monkeypatch):
+    """The fibers from the coordinates are those of the fiber method's own Laplace solves."""
+    expected = fibers_from(method, hex_ukb, None)
+
+    def no_solve(*args, **kwargs):
+        raise AssertionError("the Laplace problems are solved again")
+
+    monkeypatch.setattr(fiber_laplace, "bayer_laplacians", no_solve)
+    monkeypatch.setattr(fiber_laplace, "doste_laplacians", no_solve)
+    system = fibers_from(method, hex_ukb, hex_ukb_coordinates)
+    for vector in ("f0", "s0", "n0"):
+        a, b = owned_vectors(getattr(system, vector)), owned_vectors(getattr(expected, vector))
+        assert np.allclose(a, b, rtol=0, atol=1e-12), vector
+
+
 @pytest.mark.mpi
 @pytest.mark.parametrize("suffix", [".bp", ".h5"])
 def test_cli_hex_io4dolfinx(tmp_path, suffix):

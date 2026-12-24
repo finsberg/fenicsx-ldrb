@@ -28,10 +28,10 @@ Tracker = "https://github.com/finsberg/fenicsx-ldrb/issues"
 # The Laplace solves; without it, a copy of its functions (ldrb._fallback) is used. Optional until
 # cardiac-coordinates is on conda-forge. Needed for the `coordinates=` argument.
 coordinates = [
-    "cardiac-coordinates>=0.1.0",
+    "cardiac-coordinates>=0.5.0",
 ]
 test = [
-    "cardiac-coordinates>=0.1.0",
+    "cardiac-coordinates>=0.5.0",
     "pytest",
     "pytest-cov",
     "cardiac-geometriesx>=0.27.0",
