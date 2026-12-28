@@ -1,0 +1,16 @@
+{
+  "name": "fenicsx-ldrb",
+  "owner": {
+    "name": "Henrik Finsberg"
+  },
+  "metadata": {
+    "description": "Agent skill for fenicsx-ldrb"
+  },
+  "plugins": [
+    {
+      "name": "fenicsx-ldrb",
+      "source": "./plugins/fenicsx-ldrb",
+      "description": "Assign rule-based myocardial fibers on dolfinx meshes with fenicsx-ldrb"
+    }
+  ]
+}

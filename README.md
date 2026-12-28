@@ -166,6 +166,28 @@ Note that you can also run the cli directly using docker e.g
 docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/finsberg/fenicsx-ldrb ldrb --help
 ```
 
+## AI agent skill
+
+fenicsx-ldrb ships an [agent skill](https://agentskills.io) that helps you assign fibers
+on a cardiac mesh: it checks your environment, your facet markers and which method fits the
+geometry, asks for the angles and the function space, and computes and checks the fibers. It also
+points to the skills of the related packages, e.g. for making the mesh.
+
+- **Claude Code:** `/plugin marketplace add finsberg/fenicsx-ldrb` then
+  `/plugin install fenicsx-ldrb@fenicsx-ldrb`
+- **Other agents** (Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode, ...):
+  `npx skills add finsberg/fenicsx-ldrb --skill ldrb-fibers`
+- **Manually:** copy [`plugins/fenicsx-ldrb/skills/ldrb-fibers`](https://github.com/finsberg/fenicsx-ldrb/tree/main/plugins/fenicsx-ldrb/skills/ldrb-fibers)
+  into your agent's skills directory (e.g. `~/.claude/skills/`).
+
+Then ask for what you want in plain words, for example
+
+> Add fibers with 60/-60 degrees to my biventricular mesh
+
+and the agent loads the skill on its own; or invoke it explicitly (`/fenicsx-ldrb:ldrb-fibers` in Claude Code,
+`/ldrb-fibers` if you copied the folder). Update it with `/plugin marketplace update fenicsx-ldrb` or
+`npx skills update`.
+
 # Documentation
 See https://finsberg.github.io/fenicsx-ldrb
 
