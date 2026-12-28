@@ -20,8 +20,12 @@ import pytest
 import ldrb
 from ldrb.cli import get_parser
 
-# The files are the same on every rank, and the examples write into the working directory
-pytestmark = pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="checked in serial")
+# Every test here checks the agent skill: deselect them all with `pytest -m "not agent_skill"`.
+pytestmark = [
+    pytest.mark.agent_skill,
+    # The files are the same on every rank, and the examples write into the working directory
+    pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="checked in serial"),
+]
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "fenicsx-ldrb"

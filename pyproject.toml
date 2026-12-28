@@ -88,6 +88,7 @@ testpaths = [
 ]
 markers = [
     "mpi: tests that must also pass under mpirun -n 2",
+    "agent_skill: tests of the agent skill in plugins/ (deselect with '-m \"not agent_skill\"')",
 ]
 
 [tool.ruff]
