@@ -7,7 +7,7 @@
 | Method | Required keys | Optional |
 |---|---|---|
 | `ldrb.dolfinx_ldrb` | `lv`, `epi`, `base` | `rv` (makes it a BiV), `apex` |
-| `ldrb.dolfinx_doste` | `lv`, `rv`, `epi`, `mv`, `av`, `tv`, `pv` | |
+| `ldrb.dolfinx_doste` | `lv`, `epi`, `mv`, `av` | `rv` (makes it a BiV, and then `tv` and `pv` are required) |
 
 `ldrb.dolfinx_ldrb` also takes the markers of cardiac-geometriesx and ukb-atlas as they are
 (`geo.markers`). `ldrb.dolfinx_doste` does not: rename them.
@@ -34,6 +34,27 @@ system = ldrb.dolfinx_doste(
 )
 ```
 
+### Check the markers
+
+Print the extent of each marked surface, here for `markers` with this package's own keys and lists
+of tags:
+
+```python
+import dolfinx
+import numpy as np
+
+mesh.topology.create_connectivity(2, 0)
+for name, tags in markers.items():
+    for tag in tags:
+        assert tag in ffun.values, f"{name}: no facets with tag {tag}"
+    facets = np.concatenate([ffun.find(tag) for tag in tags])
+    nodes = dolfinx.mesh.entities_to_geometry(mesh, 2, facets)
+    print(name, len(facets), np.ptp(mesh.geometry.x[nodes.ravel()], axis=0))
+```
+
+`epi` encloses the cavities, so it must have the largest extent; if `lv` or `rv` is larger, they are
+swapped. The extents do not tell `lv` from `rv`: view the facet tags in ParaView for that.
+
 ## Angles, in degrees
 
 alpha is the fiber angle (0 is circumferential, 90 is longitudinal) and beta the sheet angle.
@@ -42,10 +63,13 @@ with `_rv`, `_sept` (Bayer) or `_ot` (Doste, the outflow tracts).
 
 | Default | alpha endo | alpha epi | beta endo | beta epi |
 |---|---|---|---|---|
-| Bayer, LV (RV and septum follow the LV) | 40 | -50 | -65 | 25 |
+| Bayer in Python, LV (RV and septum follow the LV) | 40 | -50 | -65 | 25 |
 | Doste, LV | 60 | -60 | 20 | -20 |
 | Doste, RV | 90 | -25 | 0 | -20 |
 | Doste, outflow tracts | 90 | 0 | 0 | 0 |
+
+The `ldrb` command has other defaults, and its RV and septum alphas do not follow the LV: see
+[Command line](#command-line).
 
 ## Function spaces
 
@@ -83,9 +107,17 @@ Bayer's method only. The mesh is an XDMF file or an io4dolfinx file (`.h5`, `.bp
 `geometry.h5` of cardiac-geometriesx.
 
 ```bash
-ldrb biv/geometry.h5 --markers-file markers.json --alpha-endo-lv 60 --alpha-epi-lv -60 --fiber-space P_1 --output fibers
+ldrb biv/geometry.h5 --markers-file markers.json \
+    --alpha-endo-lv 50 --alpha-epi-lv -50 \
+    --alpha-endo-rv 50 --alpha-epi-rv -50 \
+    --alpha-endo-sept 50 --alpha-epi-sept -50 \
+    --fiber-space P_1 --output fibers --overwrite
 ```
 
-It writes `fibers/microstructure.bp`. `markers.json` holds this package's own keys, for example
+For a BiV, give all six alphas: those of the RV and the septum are 60/-60 unless given, whatever the
+LV angles are.
+
+It writes `fibers/microstructure.bp`. Without `--overwrite` an existing file is kept, so a rerun with
+new angles leaves the old fibers in it. `markers.json` holds this package's own keys, for example
 `{"lv": [3], "rv": [4], "epi": [1], "base": [2]}`. To put fibers into a cardiac-geometriesx file,
 use that package's `geox` command `fibers` instead.

@@ -34,7 +34,7 @@ Skip a topic when the answer is clear or would not change what you compute.
 
 1. **The mesh**: how it is loaded, LV or BiV, and which facet tags mark which surface. List them
    (`np.unique(ffun.values)`) instead of trusting a description.
-2. **The base**: one flat base, or four valves with outflow tracts? This decides the method.
+2. **The base**: one flat base, or separately tagged valves with outflow tracts? This decides the method.
 3. **The angles**, for the fibers (alpha) and the sheets (beta), at the endocardium and
    epicardium, and whether the RV and the septum differ from the LV.
 4. **The function space** their solver evaluates the fibers in.
@@ -44,8 +44,8 @@ Skip a topic when the answer is clear or would not change what you compute.
 Propose options with trade-offs, recommend one, and wait for a yes. The choices that matter:
 
 - **Method.** `ldrb.dolfinx_ldrb` (Bayer) works for an LV or a BiV and treats all of the base as
-  one. `ldrb.dolfinx_doste` needs a BiV with the four valves tagged separately, and gives realistic
-  fibers in the RV and the outflow tracts.
+  one. `ldrb.dolfinx_doste` needs each valve tagged separately (mitral and aortic for an LV, all
+  four for a BiV), and gives realistic fibers in the RV and the outflow tracts.
 - **Angles.** The defaults of `ldrb.dolfinx_ldrb` are those of the paper (alpha 40/-50, beta
   -65/25), not the 60/-60 with beta 0 that many studies use. State the angles in every call.
 - **Space.** `P_1` for viewing and simple use; a quadrature space of the solver's degree for
@@ -76,8 +76,9 @@ With another mesh, pass `markers` as `{"lv": [1], "rv": [2], "epi": [3], "base":
 
 ## Step 5: Check, then hand over
 
-1. `f0`, `s0` and `n0` are unit length and orthogonal at their dofs. NaNs or zeros mean a marker is
-   wrong or missing.
+1. The markers are right: every tag occurs in `ffun.values`, and each tag is on the surface it is
+   named after ([methods.md](methods.md), "Check the markers"). The fibers do not show this: with
+   swapped or absent tags they can still be finite, unit length and orthogonal.
 2. The transmural turn is right: view `f0` in ParaView, or compare the angle on `lv` and `epi` with
    the angles asked for.
 3. For a BiV, `system.markers_scalar` splits LV, RV and septum where the user expects.
