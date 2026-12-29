@@ -1,0 +1,17 @@
+{
+  "name": "fenicsx-ldrb",
+  "description": "Assign rule-based fiber, sheet and sheet-normal fields (Bayer et al. 2012 or Doste et al. 2019) on LV and BiV dolfinx meshes with fenicsx-ldrb: it checks the environment and the markers, asks for the method, angles and function space, and computes and checks the fibers",
+  "author": {
+    "name": "Henrik Finsberg"
+  },
+  "homepage": "https://github.com/finsberg/fenicsx-ldrb",
+  "repository": "https://github.com/finsberg/fenicsx-ldrb",
+  "license": "MIT",
+  "keywords": [
+    "cardiac",
+    "fibers",
+    "ldrb",
+    "fenicsx",
+    "dolfinx"
+  ]
+}
