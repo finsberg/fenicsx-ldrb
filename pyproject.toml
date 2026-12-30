@@ -13,6 +13,7 @@ keywords = ["cardiac", "electrophysiology"]
 dependencies = [
     "numpy",
     "numba",
+    "fenicsx-compat>=0.4.0",
     "io4dolfinx>=2.4.0",
     "scipy",
     "packaging",

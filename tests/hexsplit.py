@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import basix.ufl
 import dolfinx
+import fenicsx_compat
 import numpy as np
 
 # The faces of a DOLFINx hexahedron (vertices numbered lexicographically), each in cyclic order
@@ -35,7 +36,7 @@ def split_hexahedra(
         )
 
     x = mesh.geometry.x
-    cells = mesh.geometry.dofmaps[0]
+    cells = fenicsx_compat.dofmap(mesh)
     points: list[np.ndarray] = [x]
     count = len(x)
     face_centres: dict[tuple[int, ...], int] = {}
@@ -81,7 +82,7 @@ def split_hexahedra(
     tet.topology.create_connectivity(3, 0)
     c2v = tet.topology.connectivity(3, 0).array.reshape(-1, 4)
     vertex_of_node = np.empty(count, dtype=np.int32)
-    vertex_of_node[tet.geometry.dofmaps[0].ravel()] = c2v.ravel()
+    vertex_of_node[fenicsx_compat.dofmap(tet).ravel()] = c2v.ravel()
     facet_vertices = vertex_of_node[node_of_input[np.array(triangles, dtype=np.int64)]]
     tet.topology.create_connectivity(2, 0)
     tet.topology.create_connectivity(2, 3)
@@ -100,7 +101,7 @@ def p1_values_at_nodes(f: dolfinx.fem.Function) -> np.ndarray:
     V = f.function_space
     bs = V.dofmap.index_map_bs
     cell_dofs = V.dofmap.list
-    cell_nodes = V.mesh.geometry.dofmaps[0]
+    cell_nodes = fenicsx_compat.dofmap(V.mesh)
     if cell_dofs.shape != cell_nodes.shape:
         raise ValueError("p1_values_at_nodes needs a P1 function on an order-1 mesh")
     dof_of_node = np.empty(len(V.mesh.geometry.x), dtype=np.int64)

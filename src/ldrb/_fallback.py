@@ -30,6 +30,7 @@ from petsc4py import PETSc
 import basix.ufl
 import dolfinx
 import dolfinx.fem.petsc
+import fenicsx_compat
 import numpy as np
 import ufl
 
@@ -155,7 +156,7 @@ def dof_coordinates(V: dolfinx.fem.FunctionSpace) -> np.ndarray:
     """
     mesh = V.mesh
     cd = V.dofmap.list
-    gd = mesh.geometry.dofmaps[0][:, : cd.shape[1]]
+    gd = fenicsx_compat.dofmap(mesh)[:, : cd.shape[1]]
     out = np.full((num_dofs(V), 3), np.nan)
     gx = mesh.geometry.x
     out[cd.ravel(), : gx.shape[1]] = gx[gd.ravel(), :3]
@@ -319,7 +320,7 @@ def _dof_coordinates(V: dolfinx.fem.FunctionSpace) -> np.ndarray:
     n = num_dofs(V)
     tab = V.tabulate_dof_coordinates()[:n]
     cd = V.dofmap.list
-    gd = mesh.geometry.dofmaps[0]
+    gd = fenicsx_compat.dofmap(mesh)
     gx = mesh.geometry.x
     out = np.full((n, 3), np.nan)
     ok = gd.shape == cd.shape
