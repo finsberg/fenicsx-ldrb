@@ -223,6 +223,15 @@ def _commands() -> dict[str, set[str]]:
     return {"": {o for a in get_parser()._actions for o in a.option_strings}}
 
 
+def test_docker_entry_point():
+    """The `docker run` lines give the image the arguments of the command line, without its name."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^ENTRYPOINT (.*)$", dockerfile, flags=re.M) == [f'["{CLI_PROG}"]']
+    documentation = _skill_text() + (ROOT / "README.md").read_text(encoding="utf-8")
+    assert re.search(rf"{REPO}:latest --help", documentation)
+    assert not re.search(rf"/{REPO}(:[\w.]+)? {CLI_PROG}\b", documentation)
+
+
 def test_command_lines_exist():
     commands = _commands()
     calls = []
