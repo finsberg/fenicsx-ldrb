@@ -155,15 +155,16 @@ conda install -c conda-forge fenicsx-ldrb
 ## Docker
 To pull the latest docker image you can do
 ```
-docker pull ghcr.io/finsberg/fenicsx-ldrb:main
+docker pull ghcr.io/finsberg/fenicsx-ldrb:latest
 ```
-or choose a specific version e.g
+or choose a specific version, e.g. `v0.7.0`, or `main` for the main branch. The entry point of the image is the
+`ldrb` command, so give only its arguments:
 ```
-docker pull ghcr.io/finsberg/fenicsx-ldrb:v0.1.4
+docker run --rm -v $PWD:/home/shared -w /home/shared ghcr.io/finsberg/fenicsx-ldrb:latest --help
 ```
-Note that you can also run the cli directly using docker e.g
+(Images up to v0.7.0 have no entry point: there, write `ldrb --help`.) To work in Python, start a shell instead:
 ```
-docker run --rm -v $PWD:/home/shared -w /home/shared -it ghcr.io/finsberg/fenicsx-ldrb ldrb --help
+docker run --rm -it -v $PWD:/home/shared -w /home/shared --entrypoint /bin/bash ghcr.io/finsberg/fenicsx-ldrb:latest
 ```
 
 ## AI agent skill

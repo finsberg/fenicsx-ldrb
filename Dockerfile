@@ -1,7 +1,17 @@
-FROM ghcr.io/fenics/dolfinx/dolfinx:v0.10.0
+FROM ghcr.io/fenics/dolfinx/dolfinx:stable
 
-COPY . /repo/
-WORKDIR /repo/
+# The h5py wheels are built without MPI: build h5py against the MPI HDF5 of the image
+RUN python3 -m pip install --no-cache-dir pkgconfig && \
+    CC=mpicc HDF5_MPI=ON HDF5_DIR=${HDF5_ROOT:-/usr/local} \
+    python3 -m pip install --no-cache-dir --no-build-isolation --no-binary=h5py h5py
 
-RUN python3 -m pip install --no-cache-dir .[demos]
-RUN rm -rf /tmp
+COPY . /repo
+WORKDIR /repo
+
+# scifem, which the demos need, is compiled against the DOLFINx of the image, so without
+# build isolation
+RUN python3 -m pip install --no-cache-dir --group build-scifem && \
+    python3 -m pip install --no-cache-dir --no-build-isolation scifem
+RUN python3 -m pip install --no-cache-dir ".[demos]"
+
+ENTRYPOINT ["ldrb"]
