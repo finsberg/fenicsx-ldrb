@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mpi4py import MPI
 
+import fenicsx_compat
 import numpy as np
 import pytest
 from deprecation import deprecated
@@ -82,7 +83,7 @@ def by_original(f, space):
     values = f.x.array.reshape(-1, 3)
     if space == "P_1":
         out = np.full((topology.index_map(0).size_global, 3), np.nan)
-        gdm, inp = mesh.geometry.dofmaps[0], mesh.geometry.input_global_indices
+        gdm, inp = fenicsx_compat.dofmap(mesh), mesh.geometry.input_global_indices
         for c in range(ncells):
             out[inp[gdm[c]]] = values[V.dofmap.cell_dofs(c)]
         return out
